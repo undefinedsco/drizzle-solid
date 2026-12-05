@@ -81,9 +81,9 @@ export class UpdateBuilder {
     column: PodColumnBase | any,
     table: PodTable,
     record?: Record<string, unknown>,
-  ): string {
+  ): string | string[] {
     try {
-      return formatValue(value, column, this.uriResolver, this.getUriContext(record, table)) as string;
+      return formatValue(value, column, this.uriResolver, this.getUriContext(record, table));
     } catch (error) {
       const tableName = table.config?.name ?? 'unknown';
       const columnName = column?.name ?? 'unknown';
@@ -247,12 +247,13 @@ export class UpdateBuilder {
           }
 
           const formatted = this.formatValueOrThrow(value, column, table, row);
-          const objectTerm = this.parseTermString(formatted as string);
-
-          triples.push({
-            subject: subjectTerm,
-            predicate: { termType: 'NamedNode', value: predicate },
-            object: objectTerm
+          const formattedValues = Array.isArray(formatted) ? formatted : [formatted];
+          formattedValues.forEach((entry) => {
+            triples.push({
+              subject: subjectTerm,
+              predicate: { termType: 'NamedNode', value: predicate },
+              object: this.parseTermString(entry)
+            });
           });
         });
       } finally {
@@ -447,11 +448,13 @@ export class UpdateBuilder {
         whereTriples.push(inverseTriple);
 
         if (value !== null && value !== undefined) {
-          const valStr = this.resolveLinkTerm(value, column, table, setData);
-          insertTriples.push({
-            subject: { termType: 'NamedNode', value: valStr },
-            predicate: predicateTerm,
-            object: subjectTerm
+          const values = Array.isArray(value) ? value : [value];
+          values.forEach((entry) => {
+            insertTriples.push({
+              subject: { termType: 'NamedNode', value: this.resolveLinkTerm(entry, column, table, setData) },
+              predicate: predicateTerm,
+              object: subjectTerm
+            });
           });
         }
       } else {
@@ -461,8 +464,10 @@ export class UpdateBuilder {
 
         if (value !== null && value !== undefined) {
           const formatted = this.formatValueOrThrow(value, column, table, setData);
-          const objectTerm = this.parseTermString(formatted as string);
-          insertTriples.push({ subject: subjectTerm, predicate: predicateTerm, object: objectTerm });
+          const formattedValues = Array.isArray(formatted) ? formatted : [formatted];
+          formattedValues.forEach((entry) => {
+            insertTriples.push({ subject: subjectTerm, predicate: predicateTerm, object: this.parseTermString(entry) });
+          });
         }
       }
     });

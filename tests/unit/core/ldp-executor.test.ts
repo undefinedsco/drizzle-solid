@@ -21,6 +21,16 @@ const auditResource = podTable('audit', {
   subjectTemplate: '{yyyy}/{MM}/{dd}.ttl#{id}',
 });
 
+const providerResource = podTable('provider', {
+  id: id(),
+  capabilities: string('capabilities').array().predicate('https://undefineds.co/ns#capability'),
+  hasModel: uri('hasModel').array().predicate('https://undefineds.co/ns#hasModel'),
+}, {
+  base: 'https://example.com/settings/providers/',
+  type: 'https://undefineds.co/ns#Provider',
+  subjectTemplate: '{id}.ttl',
+});
+
 const settingsResource = podTable('settings', {
   id: id(),
   value: string('value').predicate('https://undefineds.co/ns#value'),
@@ -55,6 +65,7 @@ function createExecutor(
     queryBindings: ReturnType<typeof vi.fn>;
     queryContainer: ReturnType<typeof vi.fn>;
   }> = {},
+  podUrl = 'https://example.com/',
 ) {
   const sparqlExecutor = {
     invalidateHttpCache: vi.fn().mockResolvedValue(undefined),
@@ -66,11 +77,46 @@ function createExecutor(
   return new LdpExecutor(
     sparqlExecutor as any,
     fetchFn,
-    new UriResolverImpl('https://example.com/'),
+    new UriResolverImpl(podUrl),
   );
 }
 
 describe('LdpExecutor', () => {
+  it('updates changed array members and preserves unchanged values', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response(null, { status: 204 })) as unknown as typeof fetch;
+    const executor = createExecutor(fetchFn, {
+      queryBindings: vi.fn().mockResolvedValue(['image_input', 'legacy'].map(value => ({
+        get: (name: string) => name === 'o' ? { termType: 'Literal', value } : undefined,
+      }))),
+    });
+
+    await executor.executeUpdate(
+      providerResource,
+      { capabilities: ['image_input', 'responses'] },
+      ['https://example.com/settings/providers/timecc.ttl'],
+      'https://example.com/settings/providers/timecc.ttl',
+    );
+
+    const request = fetchFn.mock.calls[0]?.[1] as RequestInit;
+    expect(request.body).toMatch(/DELETE DATA[^}]*"legacy"/);
+    expect(request.body).toMatch(/INSERT DATA[^}]*"responses"/);
+    expect(request.body).not.toContain('"image_input"');
+  });
+
+  it('resolves root-relative values in URI arrays against the Pod base', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response(null, { status: 204 })) as unknown as typeof fetch;
+    const executor = createExecutor(fetchFn, {}, 'https://example.com/alice/');
+
+    await executor.executeInsert([{
+      id: 'timecc',
+      hasModel: ['/settings/providers/timecc.ttl#linx-lite'],
+    }], providerResource, 'https://example.com/settings/providers/');
+
+    const request = fetchFn.mock.calls.at(-1)?.[1] as RequestInit;
+    expect(request.body).toContain('<https://example.com/alice/settings/providers/timecc.ttl#linx-lite>');
+    expect(request.body).not.toContain('</settings/providers/timecc.ttl#linx-lite>');
+  });
+
   it('uses PATCH first for one-resource document inserts when existence probes are disabled', async () => {
     const fetchFn = vi.fn().mockResolvedValue(new Response(null, { status: 204 })) as unknown as typeof fetch;
     const executor = createExecutor(fetchFn);

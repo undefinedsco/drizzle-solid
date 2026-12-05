@@ -6,6 +6,8 @@
 
 import type { PodColumnBase, PodTable } from '../../schema';
 import type { ColumnHandler, RdfTerm, BuildResult, BuildContext, Triple } from '../types';
+import type { UriContext } from '../../uri';
+import { UriResolverImpl } from '../../uri';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
@@ -23,17 +25,22 @@ export class ArrayHandler implements ColumnHandler {
     return column.options?.isArray === true || column.dataType === 'array';
   }
 
-  formatValue(value: unknown, column: PodColumnBase, _context?: BuildContext): RdfTerm[] {
+  formatValue(value: unknown, column: PodColumnBase, context?: BuildContext): RdfTerm[] {
     if (!Array.isArray(value)) {
       throw new Error('Array column requires array value');
     }
 
     const elementType = column.options?.baseType ?? 'string';
 
-    return value.map((item) => this.formatSingleValue(item, elementType));
+    return value.map((item) => this.formatSingleValue(item, elementType, column, context));
   }
 
-  private formatSingleValue(value: unknown, elementType: string): RdfTerm {
+  private formatSingleValue(
+    value: unknown,
+    elementType: string,
+    column: PodColumnBase,
+    context?: BuildContext,
+  ): RdfTerm {
     switch (elementType) {
       case 'string':
         return {
@@ -65,11 +72,22 @@ export class ArrayHandler implements ColumnHandler {
         };
       }
 
-      case 'uri':
+      case 'uri': {
+        const uriContext: UriContext | undefined = context
+          ? {
+              baseUri: context.baseUri,
+              tableRegistry: context.tableRegistry,
+              tableNameRegistry: context.tableNameRegistry,
+              record: context.record,
+              currentTable: context.currentTable,
+            }
+          : undefined;
+        const resolver = context?.uriResolver ?? new UriResolverImpl();
         return {
           termType: 'NamedNode',
-          value: String(value),
+          value: resolver.resolveLink(String(value), column, uriContext),
         };
+      }
 
       default:
         return {
@@ -113,7 +131,7 @@ export class ArrayHandler implements ColumnHandler {
     value: unknown,
     column: PodColumnBase,
     _table: PodTable,
-    _context: BuildContext
+    context: BuildContext
   ): BuildResult {
     // 处理逗号分隔字符串的兼容
     let arrayValue: unknown[];
@@ -125,7 +143,7 @@ export class ArrayHandler implements ColumnHandler {
       arrayValue = [value];
     }
 
-    const objectTerms = this.formatValue(arrayValue, column);
+    const objectTerms = this.formatValue(arrayValue, column, context);
     const triples: Triple[] = objectTerms.map((objectTerm) => ({
       subject: { termType: 'NamedNode' as const, value: subject },
       predicate: { termType: 'NamedNode' as const, value: predicate },

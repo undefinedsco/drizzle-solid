@@ -83,6 +83,26 @@ describe('Mode Matrix - Complete Coverage', () => {
         );
         expect(result.query).toContain('https://pod.example/data/tags.ttl/tag-1');
       });
+
+      it('should preserve every value of an array column', () => {
+        const arrayTable = podTable('providers', {
+          id: id(),
+          capabilities: string('capabilities').array().predicate('https://schema.org/featureList'),
+        }, {
+          base: '/data/providers/',
+          type: 'https://schema.org/Service',
+          namespace: ns,
+        });
+
+        const result = updateBuilder.convertUpdate(
+          { capabilities: ['responses', 'image_input'] },
+          { id: 'timecc' },
+          arrayTable,
+        );
+
+        expect(result.query).toContain('"responses"');
+        expect(result.query).toContain('"image_input"');
+      });
     });
 
     describe('DELETE', () => {

@@ -213,8 +213,20 @@ export class UriResolverImpl implements UriResolver {
       return rawValue;
     }
 
-    // 2. 相对路径（以 / 或 # 开头），用 baseUri 补全
-    if (rawValue.startsWith('/') || rawValue.startsWith('#')) {
+    // 2. Pod-root relative paths use the configured Pod base, whose pathname
+    // may include an account segment (for example /alice/). URL's standard
+    // root-relative resolution would incorrectly discard that segment.
+    if (rawValue.startsWith('/')) {
+      const base = context?.baseUri || this.podUrl;
+      if (base) {
+        return `${base.replace(/\/+$/, '')}/${rawValue.replace(/^\/+/, '')}`;
+      }
+      throw new Error(
+        `Cannot resolve relative URI "${rawValue}": no baseUri configured`
+      );
+    }
+
+    if (rawValue.startsWith('#')) {
       const base = context?.baseUri || this.podUrl;
       if (base) {
         try {
