@@ -24,6 +24,10 @@ import { FederatedQueryExecutor, type FederatedError } from './federated';
 import type { DataDiscovery } from './discovery';
 import type { OrderByExpression } from './order-by';
 import { parsePodResourceRef } from './resource-reference';
+import {
+  directoryMetadataResourceUrl,
+  isDirectoryResourceUrl,
+} from './resource-resolver/directory-layout';
 import { Parser, type Term } from 'n3';
 
 
@@ -1107,9 +1111,25 @@ LIMIT 50`,
     }
     if (directRows !== undefined) {
       const mapped = this.mapPredicateObjectRows(resource, iri, directRows);
-      if (mapped !== undefined) {
+      if (mapped !== undefined && mapped !== null) {
         return mapped;
       }
+      if (mapped === undefined) {
+        return undefined;
+      }
+      if (isDirectoryResourceUrl(documentUrl)) {
+        const metaRows = await this.readPredicateObjectRowsFromDocument(
+          directoryMetadataResourceUrl(documentUrl),
+          iri,
+        );
+        if (metaRows === undefined) {
+          return undefined;
+        }
+        if (metaRows !== null) {
+          return this.mapPredicateObjectRows(resource, iri, metaRows);
+        }
+      }
+      return null;
     }
 
     if (typeof this.dialect.executeOnResource !== 'function') {
