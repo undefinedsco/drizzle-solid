@@ -4,7 +4,7 @@
  * 统一的三元组构建器，处理所有列类型
  */
 
-import type { PodColumnBase, PodTable, NamespaceConfig } from '../schema';
+import { formatDecimalLiteral, type PodColumnBase, type PodTable, type NamespaceConfig } from '../schema';
 import type { UriResolver } from '../uri';
 import { UriResolverImpl } from '../uri';
 import { buildInlineChildUri } from '../uri/resolver';
@@ -386,7 +386,7 @@ export class TripleBuilderImpl implements TripleBuilder {
       if (Number.isInteger(value)) {
         return String(value);
       }
-      return `"${value}"^^<${XSD}decimal>`;
+      return `"${formatDecimalLiteral(value)}"^^<${XSD}decimal>`;
     }
 
     if (typeof value === 'boolean') {

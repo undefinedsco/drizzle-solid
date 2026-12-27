@@ -2,7 +2,7 @@ import {
   NamespaceConfig, SolidSchemaOptions, InstantiateTableOptions, resolveTermIri,
   ColumnBuilderDataType
 } from './defs';
-import { PodColumnBase, PodIntegerColumn, PodDateTimeColumn, PodBooleanColumn, PodJsonColumn, PodObjectColumn, PodArrayColumn, PodUriColumn, PodStringColumn } from './columns';
+import { PodColumnBase, PodIntegerColumn, PodNumberColumn, PodDateTimeColumn, PodBooleanColumn, PodJsonColumn, PodObjectColumn, PodArrayColumn, PodUriColumn, PodStringColumn } from './columns';
 import { ColumnInput, MergedColumns, ResolvedColumns, ResolveColumn } from './types';
 import { mergeSchemaColumns } from './utils';
 import { PodTable, PodTableWithColumns } from './pod-table';
@@ -82,6 +82,9 @@ export function solidSchema<
     switch (value.dataType) {
       case 'integer':
         column = new PodIntegerColumn(value.name, value.options);
+        break;
+      case 'number':
+        column = new PodNumberColumn(value.name, value.options);
         break;
       case 'datetime':
         column = new PodDateTimeColumn(value.name, value.options);

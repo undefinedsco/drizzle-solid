@@ -216,6 +216,7 @@ export function xsdToDrizzleType(xsdType: string | undefined): string {
       return 'datetime';
     case XSD.DECIMAL:
     case XSD.DOUBLE:
+    case XSD.FLOAT:
       return 'number';
     case XSD.ANYURI:
       return 'uri';

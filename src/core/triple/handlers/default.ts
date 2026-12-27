@@ -4,7 +4,7 @@
  * 处理基本类型: string, integer, boolean, datetime
  */
 
-import type { PodColumnBase, PodTable } from '../../schema';
+import { formatDecimalLiteral, type PodColumnBase, type PodTable } from '../../schema';
 import type { ColumnHandler, RdfTerm, BuildResult, BuildContext } from '../types';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -19,7 +19,7 @@ export class DefaultHandler implements ColumnHandler {
 
   canHandle(column: PodColumnBase): boolean {
     const type = column.dataType;
-    return type === 'string' || type === 'integer' || type === 'boolean' || type === 'datetime';
+    return type === 'string' || type === 'integer' || type === 'number' || type === 'boolean' || type === 'datetime';
   }
 
   formatValue(value: unknown, column: PodColumnBase, _context?: BuildContext): RdfTerm {
@@ -36,6 +36,13 @@ export class DefaultHandler implements ColumnHandler {
           termType: 'Literal',
           value: String(Number(value)),
           datatype: { termType: 'NamedNode', value: `${XSD}integer` },
+        };
+
+      case 'number':
+        return {
+          termType: 'Literal',
+          value: formatDecimalLiteral(value),
+          datatype: { termType: 'NamedNode', value: `${XSD}decimal` },
         };
 
       case 'boolean':
@@ -69,6 +76,9 @@ export class DefaultHandler implements ColumnHandler {
       case 'integer':
         return parseInt(term.value, 10);
 
+      case 'number':
+        return Number.parseFloat(term.value);
+
       case 'boolean':
         return term.value === 'true';
 
@@ -80,6 +90,9 @@ export class DefaultHandler implements ColumnHandler {
         // 尝试根据 datatype 推断
         if (datatypeUri.includes('#integer') || datatypeUri.includes('#int')) {
           return parseInt(term.value, 10);
+        }
+        if (datatypeUri.includes('#decimal') || datatypeUri.includes('#double') || datatypeUri.includes('#float')) {
+          return Number.parseFloat(term.value);
         }
         if (datatypeUri.includes('#boolean')) {
           return term.value === 'true';

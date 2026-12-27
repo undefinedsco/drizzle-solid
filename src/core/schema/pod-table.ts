@@ -5,7 +5,7 @@ import {
   ColumnBuilderDataType
 } from './defs';
 import { 
-  PodColumnBase, PodIntegerColumn, PodDateTimeColumn, PodBooleanColumn, 
+  PodColumnBase, PodIntegerColumn, PodNumberColumn, PodDateTimeColumn, PodBooleanColumn, 
   PodJsonColumn, PodObjectColumn, PodArrayColumn, PodUriColumn, 
   PodStringColumn 
 } from './columns';
@@ -387,6 +387,7 @@ export class PodTable<TColumns extends Record<string, PodColumnBase<any, any, an
     switch (column.dataType) {
       case 'string': return 'http://www.w3.org/2001/XMLSchema#string';
       case 'integer': return 'http://www.w3.org/2001/XMLSchema#integer';
+      case 'number': return 'http://www.w3.org/2001/XMLSchema#decimal';
       case 'boolean': return 'http://www.w3.org/2001/XMLSchema#boolean';
       case 'datetime': return 'http://www.w3.org/2001/XMLSchema#dateTime';
       case 'json':
@@ -411,6 +412,9 @@ function clonePodColumn<TColumn extends PodColumnBase<any, any, any, any>>(colum
   switch (column.dataType) {
     case 'integer':
       cloned = new PodIntegerColumn(column.name, options);
+      break;
+    case 'number':
+      cloned = new PodNumberColumn(column.name, options);
       break;
     case 'datetime':
       cloned = new PodDateTimeColumn(column.name, options);
@@ -497,6 +501,9 @@ export function podTable<
     switch (value.dataType) {
       case 'integer':
         column = new PodIntegerColumn(value.name, value.options);
+        break;
+      case 'number':
+        column = new PodNumberColumn(value.name, value.options);
         break;
       case 'datetime':
         column = new PodDateTimeColumn(value.name, value.options);

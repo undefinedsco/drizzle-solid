@@ -91,24 +91,24 @@ export function serial(name: string, options: PodColumnOptions = {}): ColumnBuil
   return new ColumnBuilder(name, 'integer', options);
 }
 
-export function real(name: string, options: PodColumnOptions = {}): ColumnBuilder<'integer'> {
-  return new ColumnBuilder(name, 'integer', options);
+export function real(name: string, options: PodColumnOptions = {}): ColumnBuilder<'number'> {
+  return new ColumnBuilder(name, 'number', options);
 }
 
-export function decimal(name: string, options: PodColumnOptions = {}): ColumnBuilder<'integer'> {
-  return new ColumnBuilder(name, 'integer', options);
+export function decimal(name: string, options: PodColumnOptions = {}): ColumnBuilder<'number'> {
+  return new ColumnBuilder(name, 'number', options);
 }
 
-export function numeric(name: string, options: PodColumnOptions = {}): ColumnBuilder<'integer'> {
-  return new ColumnBuilder(name, 'integer', options);
+export function numeric(name: string, options: PodColumnOptions = {}): ColumnBuilder<'number'> {
+  return new ColumnBuilder(name, 'number', options);
 }
 
-export function float(name: string, options: PodColumnOptions = {}): ColumnBuilder<'integer'> {
-  return new ColumnBuilder(name, 'integer', options);
+export function float(name: string, options: PodColumnOptions = {}): ColumnBuilder<'number'> {
+  return new ColumnBuilder(name, 'number', options);
 }
 
-export function double(name: string, options: PodColumnOptions = {}): ColumnBuilder<'integer'> {
-  return new ColumnBuilder(name, 'integer', options);
+export function double(name: string, options: PodColumnOptions = {}): ColumnBuilder<'number'> {
+  return new ColumnBuilder(name, 'number', options);
 }
 
 export function jsonb(name: string, options: PodColumnOptions = {}): ColumnBuilder<'json'> {

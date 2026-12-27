@@ -146,6 +146,7 @@ export const XSD = {
   DATE: 'http://www.w3.org/2001/XMLSchema#date',
   DECIMAL: 'http://www.w3.org/2001/XMLSchema#decimal',
   DOUBLE: 'http://www.w3.org/2001/XMLSchema#double',
+  FLOAT: 'http://www.w3.org/2001/XMLSchema#float',
   ANYURI: 'http://www.w3.org/2001/XMLSchema#anyURI',
 } as const;
 

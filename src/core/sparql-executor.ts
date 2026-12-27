@@ -577,8 +577,8 @@ export class ComunicaSPARQLExecutor {
           if (typeof datatypeIri === 'string') {
             if (datatypeIri.includes('#integer') || datatypeIri.includes('#int')) {
               return parseInt(String(typedTerm.value), 10);
-            } else if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double')) {
-              return parseFloat(String(typedTerm.value));
+            } else if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double') || datatypeIri.includes('#float')) {
+              return Number.parseFloat(String(typedTerm.value));
             } else if (datatypeIri.includes('#boolean')) {
               return typedTerm.value === 'true';
             } else if (datatypeIri.includes('#dateTime')) {

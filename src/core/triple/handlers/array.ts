@@ -4,7 +4,7 @@
  * 处理数组类型列，为每个元素创建独立三元组
  */
 
-import type { PodColumnBase, PodTable } from '../../schema';
+import { formatDecimalLiteral, type PodColumnBase, type PodTable } from '../../schema';
 import type { ColumnHandler, RdfTerm, BuildResult, BuildContext, Triple } from '../types';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -28,7 +28,7 @@ export class ArrayHandler implements ColumnHandler {
       throw new Error('Array column requires array value');
     }
 
-    const elementType = column.options?.baseType ?? 'string';
+    const elementType = (column as any).elementType ?? column.options?.baseType ?? 'string';
 
     return value.map((item) => this.formatSingleValue(item, elementType));
   }
@@ -47,6 +47,13 @@ export class ArrayHandler implements ColumnHandler {
           termType: 'Literal',
           value: String(Number(value)),
           datatype: { termType: 'NamedNode', value: `${XSD}integer` },
+        };
+
+      case 'number':
+        return {
+          termType: 'Literal',
+          value: formatDecimalLiteral(value),
+          datatype: { termType: 'NamedNode', value: `${XSD}decimal` },
         };
 
       case 'boolean':
@@ -80,12 +87,14 @@ export class ArrayHandler implements ColumnHandler {
   }
 
   parseValue(term: RdfTerm, column: PodColumnBase): unknown {
-    const elementType = column.options?.baseType ?? 'string';
+    const elementType = (column as any).elementType ?? column.options?.baseType ?? 'string';
     const datatypeUri = term.datatype?.value ?? '';
 
     switch (elementType) {
       case 'integer':
         return parseInt(term.value, 10);
+      case 'number':
+        return Number.parseFloat(term.value);
       case 'boolean':
         return term.value === 'true';
       case 'datetime':
@@ -96,6 +105,9 @@ export class ArrayHandler implements ColumnHandler {
         // 尝试根据 datatype 推断
         if (datatypeUri.includes('#integer')) {
           return parseInt(term.value, 10);
+        }
+        if (datatypeUri.includes('#decimal') || datatypeUri.includes('#double') || datatypeUri.includes('#float')) {
+          return Number.parseFloat(term.value);
         }
         if (datatypeUri.includes('#boolean')) {
           return term.value === 'true';
