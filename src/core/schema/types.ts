@@ -2,7 +2,7 @@ import {
   ColumnBuilderDataType, PodColumnOptions 
 } from './defs';
 import { 
-  PodColumnBase, PodStringColumn, PodIntegerColumn, PodBooleanColumn, 
+  PodColumnBase, PodStringColumn, PodIntegerColumn, PodNumberColumn, PodBooleanColumn, 
   PodDateTimeColumn, PodJsonColumn, PodObjectColumn, PodUriColumn, 
   PodArrayColumn, ColumnBuilder 
 } from './columns';
@@ -10,6 +10,7 @@ import {
 export type ColumnValueType<T extends ColumnBuilderDataType> =
   T extends 'string' ? string :
   T extends 'integer' ? number :
+  T extends 'number' ? number :
   T extends 'boolean' ? boolean :
   T extends 'datetime' ? Date :
   T extends 'json' ? unknown :
@@ -86,6 +87,8 @@ export type ResolveColumn<T> =
     ? PodStringColumn<TNotNull, THasDefault>
   : T extends ColumnBuilder<'integer', any, infer TNotNull, infer THasDefault>
     ? PodIntegerColumn<TNotNull, THasDefault>
+  : T extends ColumnBuilder<'number', any, infer TNotNull, infer THasDefault>
+    ? PodNumberColumn<TNotNull, THasDefault>
   : T extends ColumnBuilder<'boolean', any, infer TNotNull, infer THasDefault>
     ? PodBooleanColumn<TNotNull, THasDefault>
   : T extends ColumnBuilder<'datetime', any, infer TNotNull, infer THasDefault>

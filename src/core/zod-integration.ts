@@ -32,6 +32,9 @@ export function createTableSchema<TTable extends GenericPodTable>(
         case 'integer':
           zodType = z.number().int();
           break;
+        case 'number':
+          zodType = z.number();
+          break;
         case 'boolean':
           zodType = z.boolean();
           break;
@@ -87,6 +90,9 @@ export function createInsertSchema<TTable extends GenericPodTable>(table: TTable
       case 'integer':
         zodType = z.number().int();
         break;
+      case 'number':
+        zodType = z.number();
+        break;
       case 'boolean':
         zodType = z.boolean();
         break;
@@ -139,6 +145,9 @@ export function createUpdateSchema<TTable extends GenericPodTable>(table: TTable
         break;
       case 'integer':
         zodType = z.number().int();
+        break;
+      case 'number':
+        zodType = z.number();
         break;
       case 'boolean':
         zodType = z.boolean();

@@ -268,8 +268,12 @@ function parseObjectValue(object: string): string | number | Date {
       return new Date(value);
     } else if (object.includes('^^<http://www.w3.org/2001/XMLSchema#integer>')) {
       return parseInt(value, 10);
-    } else if (object.includes('^^<http://www.w3.org/2001/XMLSchema#decimal>')) {
-      return parseFloat(value);
+    } else if (
+      object.includes('^^<http://www.w3.org/2001/XMLSchema#decimal>') ||
+      object.includes('^^<http://www.w3.org/2001/XMLSchema#double>') ||
+      object.includes('^^<http://www.w3.org/2001/XMLSchema#float>')
+    ) {
+      return Number.parseFloat(value);
     }
     
     return value;

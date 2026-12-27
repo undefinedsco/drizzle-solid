@@ -1,7 +1,7 @@
 import { entityKind } from 'drizzle-orm';
 import { 
   ColumnBuilderDataType, PodColumnOptions, NamespaceConfig, 
-  RdfTermInput, resolveTermIri 
+  RdfTermInput, resolveTermIri, formatDecimalLiteral 
 } from './defs';
 
 export class ColumnBuilder<
@@ -52,6 +52,8 @@ export class ColumnBuilder<
         return `"${String(value).replace(/"/g, '\"')}"`;
       case 'integer':
         return String(Number(value));
+      case 'number':
+        return `"${formatDecimalLiteral(value)}"^^<http://www.w3.org/2001/XMLSchema#decimal>`;
       case 'boolean':
         return `"${value}"^^<http://www.w3.org/2001/XMLSchema#boolean>`;
       case 'datetime': {
@@ -82,8 +84,8 @@ export class ColumnBuilder<
 
     if (datatypeIri.includes('#integer') || datatypeIri.includes('#int')) {
       return parseInt(rdfValue, 10);
-    } else if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double')) {
-      return parseFloat(rdfValue);
+    } else if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double') || datatypeIri.includes('#float')) {
+      return Number.parseFloat(rdfValue);
     } else if (datatypeIri.includes('#boolean')) {
       return rdfValue === 'true';
     } else if (datatypeIri.includes('#dateTime')) {
@@ -282,6 +284,8 @@ export abstract class PodColumnBase<
         return `"${String(value).replace(/"/g, '\"')}"`;
       case 'integer':
         return `"${Number(value)}"^^<http://www.w3.org/2001/XMLSchema#integer>`;
+      case 'number':
+        return `"${formatDecimalLiteral(value)}"^^<http://www.w3.org/2001/XMLSchema#decimal>`;
       case 'boolean':
         return `"${value}"^^<http://www.w3.org/2001/XMLSchema#boolean>`;
       case 'datetime': {
@@ -310,6 +314,10 @@ export class PodStringColumn<TNotNull extends boolean = false, THasDefault exten
 
 export class PodIntegerColumn<TNotNull extends boolean = false, THasDefault extends boolean = false> extends PodColumnBase<'integer', TNotNull, THasDefault> {
   constructor(name: string, options: PodColumnOptions = {}) { super(name, 'integer', options); }
+}
+
+export class PodNumberColumn<TNotNull extends boolean = false, THasDefault extends boolean = false> extends PodColumnBase<'number', TNotNull, THasDefault> {
+  constructor(name: string, options: PodColumnOptions = {}) { super(name, 'number', options); }
 }
 
 export class PodBooleanColumn<TNotNull extends boolean = false, THasDefault extends boolean = false> extends PodColumnBase<'boolean', TNotNull, THasDefault> {

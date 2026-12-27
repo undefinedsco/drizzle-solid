@@ -177,10 +177,11 @@ function validateDatatype(
 
     case XSD.DECIMAL:
     case XSD.DOUBLE:
-      if (typeof value !== 'number') {
+    case XSD.FLOAT:
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
         return {
           path,
-          message: `Property '${fieldName}' must be a number, got ${typeof value}`,
+          message: `Property '${fieldName}' must be a finite number, got ${typeof value}`,
           value,
           constraint: 'datatype',
         };

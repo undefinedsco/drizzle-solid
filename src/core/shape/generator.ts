@@ -109,6 +109,8 @@ function getXsdDatatype(dataType: string): string | undefined {
       return XSD.STRING;
     case 'integer':
       return XSD.INTEGER;
+    case 'number':
+      return XSD.DECIMAL;
     case 'boolean':
       return XSD.BOOLEAN;
     case 'datetime':

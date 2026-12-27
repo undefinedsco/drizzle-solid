@@ -153,6 +153,7 @@ describe('SHACL Parser', () => {
       expect(xsdToDrizzleType(XSD.ANYURI)).toBe('uri');
       expect(xsdToDrizzleType(XSD.DECIMAL)).toBe('number');
       expect(xsdToDrizzleType(XSD.DOUBLE)).toBe('number');
+      expect(xsdToDrizzleType(XSD.FLOAT)).toBe('number');
     });
 
     it('should default to string for unknown types', () => {

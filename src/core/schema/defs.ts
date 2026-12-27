@@ -25,7 +25,50 @@ export interface NamespaceConfig {
   uri: string;
 }
 
-export type ColumnBuilderDataType = 'string' | 'integer' | 'datetime' | 'boolean' | 'json' | 'object' | 'array' | 'uri';
+export type ColumnBuilderDataType = 'string' | 'integer' | 'number' | 'datetime' | 'boolean' | 'json' | 'object' | 'array' | 'uri';
+
+/**
+ * Formats a finite numeric value into a valid xsd:decimal lexical form
+ * (avoids exponent notation and -0, rejects NaN/Infinity/non-numeric inputs).
+ */
+export function formatDecimalLiteral(value: unknown): string {
+  if (
+    typeof value !== 'number' &&
+    typeof value !== 'bigint' &&
+    (typeof value !== 'string' || value.trim() === '')
+  ) {
+    throw new Error(`Invalid numeric value: ${String(value)}`);
+  }
+
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Invalid numeric value: ${String(value)}`);
+  }
+
+  const normalized = Object.is(num, -0) ? 0 : num;
+  const str = String(normalized);
+  if (!/[eE]/.test(str)) {
+    return str;
+  }
+
+  const match = str.match(/^([+-]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/);
+  if (!match) {
+    throw new Error(`Invalid numeric value: ${String(value)}`);
+  }
+
+  const [, sign, intPart, fracPart = '', expStr] = match;
+  const exponent = parseInt(expStr, 10);
+  const digits = intPart + fracPart;
+  const decimalPos = intPart.length + exponent;
+
+  if (decimalPos <= 0) {
+    return `${sign}0.${'0'.repeat(-decimalPos)}${digits}`;
+  }
+  if (decimalPos >= digits.length) {
+    return `${sign}${digits}${'0'.repeat(decimalPos - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
+}
 
 export type RdfTermInput = string | { value: string } | { term?: { value: string } };
 

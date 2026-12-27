@@ -4,7 +4,7 @@
  * 处理内联对象类型列 (object/json)，创建嵌套三元组结构
  */
 
-import type { PodColumnBase, PodTable } from '../../schema';
+import { formatDecimalLiteral, type PodColumnBase, type PodTable } from '../../schema';
 import type { ColumnHandler, RdfTerm, BuildResult, BuildContext, Triple } from '../types';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -179,13 +179,11 @@ export class InlineObjectHandler implements ColumnHandler {
 
     // 数字
     if (typeof value === 'number') {
-      const datatype = Number.isInteger(value)
-        ? `${XSD}integer`
-        : `${XSD}decimal`;
+      const isInteger = Number.isInteger(value);
       return {
         termType: 'Literal',
-        value: String(value),
-        datatype: { termType: 'NamedNode', value: datatype },
+        value: isInteger ? String(value) : formatDecimalLiteral(value),
+        datatype: { termType: 'NamedNode', value: isInteger ? `${XSD}integer` : `${XSD}decimal` },
       };
     }
 

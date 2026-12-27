@@ -1,4 +1,4 @@
-import { PodTable, PodColumnBase, SolidSchema } from '../schema';
+import { PodTable, PodColumnBase, SolidSchema, formatDecimalLiteral } from '../schema';
 import type { UriContext, UriResolver } from '../uri';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -115,6 +115,14 @@ function formatSingleValue(
     return `<${raw}>`;
   }
 
+  const effectiveType = column?.dataType === 'array'
+    ? (column.elementType ?? column.options?.baseType)
+    : column?.dataType;
+
+  if (effectiveType === 'number') {
+    return `"${formatDecimalLiteral(value)}"^^<${XSD}decimal>`;
+  }
+
   if (typeof value === 'string') {
     // 简单的 URI 检测 (如果未指定列类型)
     if (!column && (value.startsWith('http://') || value.startsWith('https://'))) {
@@ -128,7 +136,7 @@ function formatSingleValue(
     if (Number.isInteger(value)) {
       return String(value);
     }
-    return `"${value}"^^<${XSD}decimal>`;
+    return `"${formatDecimalLiteral(value)}"^^<${XSD}decimal>`;
   }
 
   if (typeof value === 'boolean') {
@@ -150,10 +158,11 @@ export function buildLiteralTerm(value: any): RdfTerm {
     return { termType: 'Literal', value };
   }
   if (typeof value === 'number') {
+    const isInteger = Number.isInteger(value);
     return {
       termType: 'Literal',
-      value: String(value),
-      datatype: { termType: 'NamedNode', value: Number.isInteger(value) ? `${XSD}integer` : `${XSD}decimal` }
+      value: isInteger ? String(value) : formatDecimalLiteral(value),
+      datatype: { termType: 'NamedNode', value: isInteger ? `${XSD}integer` : `${XSD}decimal` }
     };
   }
   if (typeof value === 'boolean') {

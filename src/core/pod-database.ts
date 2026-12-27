@@ -1218,8 +1218,8 @@ LIMIT 50`,
     if (datatypeIri.includes('#integer') || datatypeIri.includes('#int')) {
       return parseInt(term.value, 10);
     }
-    if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double')) {
-      return parseFloat(term.value);
+    if (datatypeIri.includes('#decimal') || datatypeIri.includes('#double') || datatypeIri.includes('#float')) {
+      return Number.parseFloat(term.value);
     }
     if (datatypeIri.includes('#boolean')) {
       return term.value === 'true';

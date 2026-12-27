@@ -1,4 +1,4 @@
-import { PodTable, PodColumnBase, podTable, string, integer, boolean, date, uri, json, object } from '../schema';
+import { PodTable, PodColumnBase, podTable, string, integer, decimal, boolean, date, uri, json, object } from '../schema';
 import { Shape, ShapeProperty, ShapeManager, ValidationResult, XSD, SHACL } from './types';
 import { getPredicateForColumn } from '../sparql/helpers';
 import { z } from 'zod';
@@ -76,6 +76,10 @@ export class DrizzleShapeManager implements ShapeManager {
             break;
           case 'integer':
             prop.datatype = XSD.INTEGER;
+            prop.nodeKind = SHACL.LITERAL;
+            break;
+          case 'number':
+            prop.datatype = XSD.DECIMAL;
             prop.nodeKind = SHACL.LITERAL;
             break;
           case 'boolean':
@@ -325,6 +329,9 @@ export class DrizzleShapeManager implements ShapeManager {
       case 'integer':
         column = integer(columnName).predicate(prop.path);
         break;
+      case 'number':
+        column = decimal(columnName).predicate(prop.path);
+        break;
       case 'boolean':
         column = boolean(columnName).predicate(prop.path);
         break;
@@ -411,7 +418,8 @@ export class DrizzleShapeManager implements ShapeManager {
             break;
           case XSD.DECIMAL:
           case XSD.DOUBLE:
-            zodType = z.number().or(z.string().regex(/^-?\d*\.?\d+$/));
+          case XSD.FLOAT:
+            zodType = z.number().or(z.string().regex(/^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/));
             break;
           case XSD.BOOLEAN:
             zodType = z.boolean().or(z.string().regex(/^(true|false|1|0)$/i));
