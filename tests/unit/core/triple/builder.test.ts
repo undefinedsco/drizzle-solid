@@ -2,6 +2,8 @@
  * TripleBuilder Unit Tests
  */
 
+import { Parser as N3Parser } from 'n3';
+import { Parser as SparqlParser } from 'sparqljs';
 import { tripleBuilder, TripleBuilderImpl } from '../../../../src/core/triple';
 import { podTable, string, int, boolean, datetime, uri, object } from '../../../../src/core/schema';
 
@@ -328,6 +330,87 @@ describe('TripleBuilder', () => {
 
       expect(n3Strings[0]).toContain('^^<http://www.w3.org/2001/XMLSchema#boolean>');
     });
+
+    it('should round-trip single-line and multiline literals with backslashes, quotes, triple quotes, and trailing backslash across N3 and SPARQL', () => {
+      const sparqlParser = new SparqlParser();
+      const samples = [
+        'plain single line',
+        'single line with \\s+\\d+ regex and C:\\Users\\alice',
+        'single line with "quotes" and \\"escaped\\" and trailing \\',
+        'line1\nline2',
+        'windows\r\nline endings\rstandalone cr',
+        'regex on line 2\nconst re = /\\s+\\d+\\w+/gu;',
+        'windows path on line 2\nC:\\Users\\alice\\project\\src',
+        'trailing backslash on multiline\nfoo\\',
+        'double trailing backslash\nfoo\\\\',
+        'quotes and escaped quotes\n"hello" and \\"world\\"',
+        'triple quotes inside\n"""block"""\nafter',
+        'ends with triple quotes\n"""',
+        'four and five quotes\n"""" and """""',
+        'ends with quote\nhello"',
+        'ends with backslash and quote\nhello\\"',
+      ];
+
+      for (const sample of samples) {
+        const [n3Line] = tripleBuilder.toN3Strings([
+          {
+            subject: { termType: 'NamedNode', value: 'https://pod.example/s' },
+            predicate: { termType: 'NamedNode', value: 'https://pod.example/p' },
+            object: {
+              termType: 'Literal',
+              value: sample,
+              datatype: { termType: 'NamedNode', value: 'http://www.w3.org/2001/XMLSchema#string' },
+            },
+          },
+        ]);
+
+        // 1. Parse as Turtle / N3
+        const turtleQuads = new N3Parser({ format: 'text/turtle' }).parse(n3Line);
+        expect(turtleQuads).toHaveLength(1);
+        expect(turtleQuads[0].object.value).toBe(sample);
+
+        // 2. Parse as SPARQL UPDATE (INSERT DATA)
+        const parsedUpdate = sparqlParser.parse(`INSERT DATA {\n${n3Line}\n}`) as any;
+        expect(parsedUpdate.updates[0].insert[0].triples[0].object.value).toBe(sample);
+
+        // 3. Parse inside an N3 Patch document
+        const patch = tripleBuilder.buildN3Patch([], [n3Line], []);
+        const patchQuads = new N3Parser({ format: 'text/n3' }).parse(patch);
+        const insertedLiteral = patchQuads.find(
+          (q) => q.predicate.value === 'https://pod.example/p',
+        );
+        expect(insertedLiteral?.object.value).toBe(sample);
+      }
+    });
+
+    it('should preserve language tags and custom datatypes on escaped multiline literals', () => {
+      const sample = 'line1\npath\\to\\file\n"""end\\';
+      const [langLine] = tripleBuilder.toN3Strings([
+        {
+          subject: { termType: 'NamedNode', value: 'https://pod.example/s' },
+          predicate: { termType: 'NamedNode', value: 'https://pod.example/p' },
+          object: { termType: 'Literal', value: sample, language: 'en' },
+        },
+      ]);
+      const langQuads = new N3Parser({ format: 'text/turtle' }).parse(langLine);
+      expect(langQuads[0].object.value).toBe(sample);
+      expect((langQuads[0].object as any).language).toBe('en');
+
+      const jsonPayload = JSON.stringify({ path: 'C:\\a\\b', code: 'a\nb\\', quote: '"""' });
+      const [jsonLine] = tripleBuilder.toN3Strings([
+        {
+          subject: { termType: 'NamedNode', value: 'https://pod.example/s' },
+          predicate: { termType: 'NamedNode', value: 'https://pod.example/p' },
+          object: {
+            termType: 'Literal',
+            value: jsonPayload,
+            datatype: { termType: 'NamedNode', value: 'http://www.w3.org/2001/XMLSchema#json' },
+          },
+        },
+      ]);
+      const jsonQuads = new N3Parser({ format: 'text/turtle' }).parse(jsonLine);
+      expect(JSON.parse(jsonQuads[0].object.value)).toEqual({ path: 'C:\\a\\b', code: 'a\nb\\', quote: '"""' });
+    });
   });
 
   describe('buildN3Patch', () => {
@@ -397,6 +480,22 @@ describe('TripleBuilder', () => {
     it('should escape quotes in string', () => {
       const result = tripleBuilder.formatValue('hello "world"', usersTable.columns.name);
       expect(result).toBe('"hello \\"world\\""');
+    });
+
+    it('should escape multiline strings and JSON objects consistently in inferred formatValue', () => {
+      const multiline = 'first\nregex: \\s+\\d+\nend\\';
+      const formattedStr = tripleBuilder.formatValue(multiline, undefined) as string;
+      const strQuads = new N3Parser({ format: 'text/turtle' }).parse(
+        `<https://pod.example/s> <https://pod.example/p> ${formattedStr} .`,
+      );
+      expect(strQuads[0].object.value).toBe(multiline);
+
+      const obj = { path: 'C:\\Users\\alice', quote: 'hi "x"' };
+      const formattedObj = tripleBuilder.formatValue(obj, undefined) as string;
+      const objQuads = new N3Parser({ format: 'text/turtle' }).parse(
+        `<https://pod.example/s> <https://pod.example/p> ${formattedObj} .`,
+      );
+      expect(JSON.parse(objQuads[0].object.value)).toEqual(obj);
     });
   });
 

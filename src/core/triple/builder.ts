@@ -205,54 +205,19 @@ export class TripleBuilderImpl implements TripleBuilder {
         return `_:${term.value}`;
 
       case 'Literal': {
-        // 如果值包含换行符，使用三引号字符串避免转义问题
+        // 如果值包含换行符，使用三引号字符串保留可读性，同时与单行保持一致的 N3/SPARQL 转义规则：
+        // 1. 先转义反斜杠 \ -> \\（防止 \s、\d 等非法转义或结尾 \ 吞掉闭合引号）
+        // 2. 转义双引号 " -> \"（覆盖 """、"""" 以及结尾 " 边界，不破坏原始引号数量）
+        // 3. 转义回车 \r -> \r（防止解析器规范化换行丢失 CR）
         const hasNewlines = term.value.includes('\n') || term.value.includes('\r');
-
-        if (hasNewlines) {
-          // 使用三引号字符串
-          // 需要处理的特殊情况：
-          // 1. 内容包含 """ 序列需要转义
-          // 2. 内容以 " 或 "" 结尾需要转义最后的引号，避免和闭合三引号形成 """" 或 """""
-          let escaped = term.value;
-
-          // 转义三引号序列
-          escaped = escaped.replace(/"""/g, '"\\"\\""');
-
-          // 如果内容以引号结尾，转义最后一个引号
-          // 这避免了 """content"""" 这样的无效序列
-          if (escaped.endsWith('"')) {
-            // 检查结尾有多少个引号
-            const match = escaped.match(/"*$/);
-            const trailingQuotes = match ? match[0].length : 0;
-            if (trailingQuotes > 0) {
-              // 转义所有结尾引号
-              escaped = escaped.slice(0, -trailingQuotes) + '\\"'.repeat(trailingQuotes);
-            }
-          }
-
-          if (term.language) {
-            return `"""${escaped}"""@${term.language}`;
-          }
-
-          if (term.datatype) {
-            const datatypeUri = term.datatype.value;
-            if (datatypeUri === `${XSD}string`) {
-              return `"""${escaped}"""`;
-            }
-            if (datatypeUri === `${XSD}integer`) {
-              return term.value;
-            }
-            return `"""${escaped}"""^^<${datatypeUri}>`;
-          }
-
-          return `"""${escaped}"""`;
-        }
-
-        // 普通字符串，转义反斜杠和引号
-        const escaped = term.value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const escaped = term.value
+          .replace(/\\/g, '\\\\')
+          .replace(/"/g, '\\"')
+          .replace(/\r/g, '\\r');
+        const quoted = hasNewlines ? `"""${escaped}"""` : `"${escaped}"`;
 
         if (term.language) {
-          return `"${escaped}"@${term.language}`;
+          return `${quoted}@${term.language}`;
         }
 
         if (term.datatype) {
@@ -260,16 +225,16 @@ export class TripleBuilderImpl implements TripleBuilder {
 
           // 简化常见类型
           if (datatypeUri === `${XSD}string`) {
-            return `"${escaped}"`;
+            return quoted;
           }
           if (datatypeUri === `${XSD}integer`) {
             return term.value; // 整数不需要引号
           }
 
-          return `"${escaped}"^^<${datatypeUri}>`;
+          return `${quoted}^^<${datatypeUri}>`;
         }
 
-        return `"${escaped}"`;
+        return quoted;
       }
 
       default:
@@ -378,8 +343,7 @@ export class TripleBuilderImpl implements TripleBuilder {
       if (value.startsWith('http://') || value.startsWith('https://')) {
         return `<${value}>`;
       }
-      const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      return `"${escaped}"`;
+      return this.termToN3({ termType: 'Literal', value });
     }
 
     if (typeof value === 'number') {
@@ -398,11 +362,14 @@ export class TripleBuilderImpl implements TripleBuilder {
     }
 
     if (typeof value === 'object') {
-      const json = JSON.stringify(value).replace(/"/g, '\\"');
-      return `"${json}"^^<${XSD}json>`;
+      return this.termToN3({
+        termType: 'Literal',
+        value: JSON.stringify(value),
+        datatype: { termType: 'NamedNode', value: `${XSD}json` },
+      });
     }
 
-    return `"${String(value)}"`;
+    return this.termToN3({ termType: 'Literal', value: String(value) });
   }
 
   /**
