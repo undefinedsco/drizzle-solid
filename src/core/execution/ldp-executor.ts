@@ -8,6 +8,14 @@ import type { PodTable } from '../schema';
 import type { ComunicaSPARQLExecutor } from '../sparql-executor';
 import { TripleBuilderImpl } from '../triple/builder';
 import type { UriResolver } from '../uri';
+import {
+  directoryMetadataResourceUrl,
+  isDirectoryResourceUrl,
+  isServerManagedContainerMetadataPredicate,
+  isServerManagedContainerMetadataTriple,
+} from '../resource-resolver/directory-layout';
+
+const RDF_TYPE_IRI = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 
 type QueryBinding = {
   get: (key: string) => unknown;
@@ -21,18 +29,22 @@ type QueryTerm = {
 function getContainerUrl(resourceUrl: string): string | null {
   try {
     const parsed = new URL(resourceUrl);
-    const lastSlash = parsed.pathname.lastIndexOf('/');
+    const trimmedPath = parsed.pathname.endsWith('/')
+      ? parsed.pathname.slice(0, -1)
+      : parsed.pathname;
+    const lastSlash = trimmedPath.lastIndexOf('/');
     if (lastSlash < 0) {
       return null;
     }
 
-    parsed.pathname = parsed.pathname.slice(0, lastSlash + 1);
+    parsed.pathname = trimmedPath.slice(0, lastSlash + 1);
     parsed.search = '';
     parsed.hash = '';
     return parsed.toString();
   } catch {
-    const lastSlash = resourceUrl.lastIndexOf('/');
-    return lastSlash > 0 ? resourceUrl.slice(0, lastSlash + 1) : null;
+    const trimmed = resourceUrl.endsWith('/') ? resourceUrl.slice(0, -1) : resourceUrl;
+    const lastSlash = trimmed.lastIndexOf('/');
+    return lastSlash > 0 ? trimmed.slice(0, lastSlash + 1) : null;
   }
 }
 
@@ -142,11 +154,18 @@ export class LdpExecutor {
         try {
           // 从 subject URI 提取资源 URL (去掉 fragment 如果有)
           const docResourceUrl = this.uriResolver.getResourceUrl(subject);
+          const isDirectoryResource = isDirectoryResourceUrl(docResourceUrl);
 
           // 收集该记录的三元组
           const recordTriples: string[] = [];
-          const typeTriple = this.tripleBuilder.buildTypeTriple(subject, table.config.type as string);
-          recordTriples.push(...this.tripleBuilder.toN3Strings([typeTriple]));
+          const rdfClass = table.config.type as string;
+          if (
+            !isDirectoryResource ||
+            !isServerManagedContainerMetadataTriple(docResourceUrl, subject, RDF_TYPE_IRI, rdfClass)
+          ) {
+            const typeTriple = this.tripleBuilder.buildTypeTriple(subject, rdfClass);
+            recordTriples.push(...this.tripleBuilder.toN3Strings([typeTriple]));
+          }
 
           Object.entries(table.columns ?? {}).forEach(([key, col]) => {
             if (row[key] === undefined || row[key] === null) return;
@@ -154,6 +173,12 @@ export class LdpExecutor {
             if ((col as any)._virtualId) return;
             const predicate = (col as any).options?.predicate || (col as any)._predicateUri;
             if (predicate === '@id') return;
+            if (isDirectoryResource && subject === docResourceUrl) {
+              const predicateUri = this.tripleBuilder.getPredicateUri(col as any, table);
+              if (isServerManagedContainerMetadataPredicate(predicateUri)) {
+                return;
+              }
+            }
             const result = this.tripleBuilder.buildInsert(subject, col as any, row[key], table);
             recordTriples.push(...this.tripleBuilder.toN3Strings(result.triples));
             if (result.childTriples && result.childTriples.length > 0) {
@@ -161,7 +186,7 @@ export class LdpExecutor {
             }
           });
 
-          if (recordTriples.length === 0) continue;
+          if (recordTriples.length === 0 && !isDirectoryResource) continue;
 
           // 按 resourceUrl 分组
           const existing = resourceTriples.get(docResourceUrl) || {
@@ -179,6 +204,16 @@ export class LdpExecutor {
       // 对每个唯一的 resourceUrl 执行一次写入
       const results: any[] = [];
       for (const [docResourceUrl, group] of resourceTriples.entries()) {
+        if (isDirectoryResourceUrl(docResourceUrl)) {
+          const dirResult = await this.executeDirectoryResourceInsert(
+            docResourceUrl,
+            group.triples,
+            options,
+          );
+          results.push(dirResult);
+          continue;
+        }
+
         const triples = group.triples;
         const containerUrl = getContainerUrl(docResourceUrl);
         if (containerUrl && options.ensureContainerExists) {
@@ -330,6 +365,120 @@ export class LdpExecutor {
     return [{ success: true, source: resourceUrl, status: response.status, via: 'sparql-update' }];
   }
 
+  private async executeDirectoryResourceInsert(
+    containerUrl: string,
+    triples: string[],
+    options: {
+      ensureContainerExists?: (containerUrl: string) => Promise<void>;
+      repairContainerOnWriteFailure?: (containerUrl: string) => Promise<void>;
+      skipResourceExistenceCheck?: boolean;
+    },
+  ): Promise<{ success: true; source: string; status: number; via: 'put+meta-patch' | 'meta-patch' | 'meta-n3' }> {
+    const parentContainerUrl = getContainerUrl(containerUrl);
+    if (parentContainerUrl && options.ensureContainerExists) {
+      await options.ensureContainerExists(parentContainerUrl);
+    }
+
+    const metadataUrl = directoryMetadataResourceUrl(containerUrl);
+    let containerExists = false;
+    let createdContainer = false;
+
+    if (!options.skipResourceExistenceCheck) {
+      const headRes = await this.fetchFn(containerUrl, { method: 'HEAD' });
+      containerExists = headRes.ok || headRes.status === 405;
+    }
+
+    const createContainer = async (): Promise<Response> => {
+      return await this.fetchFn(containerUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'text/turtle',
+          'Link': '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+          'If-None-Match': '*',
+        },
+        body: '',
+      });
+    };
+
+    if (!containerExists) {
+      let putRes = await createContainer();
+      if (putRes.status === 404 && parentContainerUrl && options.repairContainerOnWriteFailure) {
+        await options.repairContainerOnWriteFailure(parentContainerUrl);
+        putRes = await createContainer();
+      }
+
+      if ([200, 201, 202, 204, 205].includes(putRes.status)) {
+        createdContainer = true;
+      } else if (putRes.status === 409 || putRes.status === 412) {
+        // CSS returns 409 ("Existing containers cannot be updated via PUT.")
+        // and other Solid servers return 412 (If-None-Match: *) when the
+        // container already exists. Proceed to PATCH `.meta`; if the container
+        // is actually absent, the `.meta` PATCH below surfaces the failure.
+        containerExists = true;
+      } else {
+        const text = await putRes.text().catch(() => '');
+        throw new Error(`Write failed for ${containerUrl}: ${putRes.status} ${putRes.statusText}${text ? ` - ${text}` : ''}`);
+      }
+    }
+
+    let status = 201;
+    let via: 'put+meta-patch' | 'meta-patch' | 'meta-n3' = createdContainer ? 'put+meta-patch' : 'meta-patch';
+
+    if (triples.length > 0) {
+      const sparql = `INSERT DATA {\n${triples.join('\n')}\n}`;
+      let patchRes = await this.fetchFn(metadataUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/sparql-update' },
+        body: sparql,
+      });
+
+      if (
+        !createdContainer &&
+        (patchRes.status === 404 || patchRes.status === 409) &&
+        parentContainerUrl &&
+        options.repairContainerOnWriteFailure
+      ) {
+        const errorBody = await patchRes.clone().text().catch(() => '');
+        if (patchRes.status === 404 || errorBody.includes('Metadata resources can not be created directly')) {
+          await options.repairContainerOnWriteFailure(parentContainerUrl);
+          const retryPut = await createContainer();
+          if ([200, 201, 202, 204, 205, 409, 412].includes(retryPut.status)) {
+            if ([200, 201, 202, 204, 205].includes(retryPut.status)) {
+              createdContainer = true;
+              via = 'put+meta-patch';
+            }
+            patchRes = await this.fetchFn(metadataUrl, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/sparql-update' },
+              body: sparql,
+            });
+          }
+        }
+      }
+
+      if (patchRes.status === 415 || patchRes.status === 405) {
+        const n3Res = await this.executeN3PatchInternal(metadataUrl, [], triples);
+        status = n3Res[0]?.status ?? 200;
+        via = 'meta-n3';
+      } else {
+        if (![200, 201, 202, 204, 205].includes(patchRes.status)) {
+          const text = await patchRes.text().catch(() => '');
+          throw new Error(`Write failed for ${metadataUrl}: ${patchRes.status} ${patchRes.statusText}${text ? ` - ${text}` : ''}`);
+        }
+        status = patchRes.status;
+      }
+    }
+
+    await this.sparqlExecutor.invalidateHttpCache(metadataUrl);
+    await this.sparqlExecutor.invalidateHttpCache(containerUrl);
+    if (parentContainerUrl) {
+      await this.sparqlExecutor.invalidateHttpCache(parentContainerUrl);
+    }
+    await this.sparqlExecutor.invalidateHttpCache(undefined as any).catch(() => undefined);
+
+    return { success: true, source: containerUrl, status, via };
+  }
+
   private async repairContainerAndRetryPutIfNeeded(
     response: Response,
     containerUrl: string | null,
@@ -375,9 +524,20 @@ export class LdpExecutor {
       const targetResourceUrl = mode === 'document'
         ? this.uriResolver.getResourceUrl(subject)
         : resourceUrl;
+      const isDirectory = isDirectoryResourceUrl(targetResourceUrl);
+      const patchTargetUrl = isDirectory
+        ? directoryMetadataResourceUrl(targetResourceUrl)
+        : targetResourceUrl;
+      const directoryContainerUrl = isDirectory ? targetResourceUrl : undefined;
 
       // 1. 获取普通字段的 Patch 数据（无 WHERE 子句）
-      const patchData = await this.buildUpdatePatchPayload(subject, table, data, targetResourceUrl);
+      const patchData = await this.buildUpdatePatchPayload(
+        subject,
+        table,
+        data,
+        patchTargetUrl,
+        directoryContainerUrl,
+      );
       
       if (!patchData) continue;
       
@@ -409,7 +569,7 @@ export class LdpExecutor {
 
         // A. 查找旧的内联对象
         // Read the LDP document directly; a .ttl resource is not a SPARQL endpoint.
-        const childUris = await this.fetchExistingObjects(targetResourceUrl, subject, predicate);
+        const childUris = await this.fetchExistingObjects(patchTargetUrl, subject, predicate);
 
         for (const childUriRaw of childUris) {
            let childUri = childUriRaw;
@@ -423,7 +583,13 @@ export class LdpExecutor {
            // 删除子对象的所有三元组 (递归)
            if (childUri.startsWith('<')) {
              const cleanUri = childUri.slice(1, -1);
-             const childTriples = await this.fetchRecursiveTriplesToDelete(cleanUri, table, targetResourceUrl);
+             const childTriples = await this.fetchRecursiveTriplesToDelete(
+               cleanUri,
+               table,
+               patchTargetUrl,
+               new Set<string>(),
+               directoryContainerUrl,
+             );
              deleteTriples.push(...childTriples);
            }
         }
@@ -443,8 +609,17 @@ export class LdpExecutor {
           continue;
       }
 
-      const res = await this.executeN3Patch(targetResourceUrl, finalDeletes, finalInserts, [], deleteWherePatterns);
-      results.push(...res);
+      const res = await this.executeN3Patch(patchTargetUrl, finalDeletes, finalInserts, [], deleteWherePatterns);
+      if (isDirectory) {
+        await this.sparqlExecutor.invalidateHttpCache(targetResourceUrl);
+        const parentContainerUrl = getContainerUrl(targetResourceUrl);
+        if (parentContainerUrl) {
+          await this.sparqlExecutor.invalidateHttpCache(parentContainerUrl);
+        }
+        results.push(...res.map((entry) => ({ ...entry, source: targetResourceUrl })));
+      } else {
+        results.push(...res);
+      }
       
       // Delay between updates to prevent server overload/locking
       await new Promise(r => setTimeout(r, 200));
@@ -471,6 +646,12 @@ export class LdpExecutor {
           ? this.uriResolver.getResourceUrl(subject)
           : resourceUrl;
 
+        if (isDirectoryResourceUrl(targetResourceUrl)) {
+          const dirDeleteRes = await this.executeDirectoryResourceDelete(subject, table, targetResourceUrl);
+          results.push(...dirDeleteRes);
+          continue;
+        }
+
         // Recursively fetch all triples for this subject and its inline children
         const deleteTriples = await this.fetchRecursiveTriplesToDelete(subject, table, targetResourceUrl);
         const uniqueDeletes = Array.from(new Set(deleteTriples));
@@ -491,6 +672,60 @@ export class LdpExecutor {
     }
 
     return results;
+  }
+
+  private async executeDirectoryResourceDelete(
+    subject: string,
+    table: PodTable,
+    containerUrl: string,
+  ): Promise<any[]> {
+    const metadataUrl = directoryMetadataResourceUrl(containerUrl);
+    const parentContainerUrl = getContainerUrl(containerUrl);
+
+    if (subject === containerUrl) {
+      const deleteResponse = await this.fetchFn(containerUrl, { method: 'DELETE' });
+      if (deleteResponse.ok || deleteResponse.status === 404) {
+        await this.sparqlExecutor.invalidateHttpCache(metadataUrl);
+        await this.sparqlExecutor.invalidateHttpCache(containerUrl);
+        if (parentContainerUrl) {
+          await this.sparqlExecutor.invalidateHttpCache(parentContainerUrl);
+        }
+        await this.sparqlExecutor.invalidateHttpCache(undefined as any).catch(() => undefined);
+        return [{ success: true, source: containerUrl, status: deleteResponse.status, via: 'delete' }];
+      }
+
+      if (deleteResponse.status !== 409) {
+        const text = await deleteResponse.text().catch(() => '');
+        const error: any = new Error(
+          `DELETE failed for ${containerUrl}: ${deleteResponse.status} ${deleteResponse.statusText}${text ? ` - ${text}` : ''}`
+        );
+        error.status = deleteResponse.status;
+        throw error;
+      }
+      // Non-empty container (409 "Can only delete empty containers."): remove
+      // only the client-writable entity RDF from `.meta` without touching files.
+    }
+
+    const deleteTriples = await this.fetchRecursiveTriplesToDelete(
+      subject,
+      table,
+      metadataUrl,
+      new Set<string>(),
+      containerUrl,
+    );
+    const uniqueDeletes = Array.from(new Set(deleteTriples));
+
+    if (uniqueDeletes.length === 0) {
+      return [];
+    }
+
+    const patchRes = await this.executeN3Patch(metadataUrl, uniqueDeletes, [], []);
+    await this.sparqlExecutor.invalidateHttpCache(containerUrl);
+    if (parentContainerUrl) {
+      await this.sparqlExecutor.invalidateHttpCache(parentContainerUrl);
+    }
+    await this.sparqlExecutor.invalidateHttpCache(undefined as any).catch(() => undefined);
+    return patchRes.map((entry) => ({ ...entry, source: containerUrl }));
   }
 
   // ================= Private Helpers =================
@@ -555,7 +790,8 @@ export class LdpExecutor {
     subject: string,
     table: PodTable,
     data: Record<string, any>,
-    resourceUrl: string
+    resourceUrl: string,
+    directoryContainerUrl?: string,
   ): Promise<{ deleteTriples: string[]; insertTriples: string[]; deleteWherePatterns: string[] } | null> {
     const deleteTriples: string[] = [];
     const insertTriples: string[] = [];
@@ -572,6 +808,15 @@ export class LdpExecutor {
       
       // 跳过虚拟 ID 列（predicate 是 @id，不是有效的 RDF URI）
       if ((col as any)._virtualId || col.options?.predicate === '@id') continue;
+
+      const predicate = this.tripleBuilder.getPredicateUri(col, table);
+      if (
+        directoryContainerUrl &&
+        subject === directoryContainerUrl &&
+        isServerManagedContainerMetadataPredicate(predicate)
+      ) {
+        continue;
+      }
       
       // 内联对象特殊处理在 executeUpdate 主循环中做
       const isInline = col.dataType === 'object' || col.dataType === 'json' || 
@@ -589,7 +834,6 @@ export class LdpExecutor {
         continue;
       }
 
-      const predicate = this.tripleBuilder.getPredicateUri(col, table);
       const isInverse = Boolean(col.options?.inverse);
 
       if (isInverse) {
@@ -653,20 +897,23 @@ export class LdpExecutor {
       return [];
     }
 
+    const patchUrl = isDirectoryResourceUrl(resourceUrl)
+      ? directoryMetadataResourceUrl(resourceUrl)
+      : resourceUrl;
     const sparqlUpdate = this.buildSparqlUpdate(deleteTriples, insertTriples, deleteWherePatterns);
 
     const { response, result, lastError } = await this.retryWithBackoff<any[]>(async () => {
-      const res = await this.fetchFn(resourceUrl, {
+      const res = await this.fetchFn(patchUrl, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/sparql-update' },
         body: sparqlUpdate
       });
 
       if (res.ok) {
-        await this.sparqlExecutor.invalidateHttpCache(resourceUrl);
+        await this.sparqlExecutor.invalidateHttpCache(patchUrl);
         return {
           response: res,
-          result: [{ success: true, source: resourceUrl, status: res.status, via: 'sparql-update' }],
+          result: [{ success: true, source: patchUrl, status: res.status, via: 'sparql-update' }],
           shouldRetry: false
         };
       }
@@ -682,7 +929,7 @@ export class LdpExecutor {
         return {
           response: res,
           shouldRetry: false,
-          fallback: () => this.executeN3PatchInternal(resourceUrl, fallbackDeletes, insertTriples, fallbackWhere)
+          fallback: () => this.executeN3PatchInternal(patchUrl, fallbackDeletes, insertTriples, fallbackWhere)
         };
       }
 
@@ -735,10 +982,13 @@ export class LdpExecutor {
     insertTriples: string[],
     wherePatterns: string[] = []
   ): Promise<any[]> {
+    const patchUrl = isDirectoryResourceUrl(resourceUrl)
+      ? directoryMetadataResourceUrl(resourceUrl)
+      : resourceUrl;
     const patch = this.tripleBuilder.buildN3Patch(deleteTriples, insertTriples, wherePatterns);
 
     const { response, result, lastError } = await this.retryWithBackoff<any[]>(async () => {
-      let res = await this.fetchFn(resourceUrl, {
+      let res = await this.fetchFn(patchUrl, {
         method: 'PATCH',
         headers: { 'Content-Type': 'text/n3' },
         body: patch
@@ -746,15 +996,24 @@ export class LdpExecutor {
 
       // Resource not found, create it and retry
       if (res.status === 404) {
-        const createRes = await this.fetchFn(resourceUrl, {
+        const isContainerMeta = patchUrl.endsWith('/.meta');
+        const createTarget = isContainerMeta ? patchUrl.slice(0, -'.meta'.length) : patchUrl;
+        const createHeaders: Record<string, string> = isContainerMeta
+          ? {
+              'Content-Type': 'text/turtle',
+              'Link': '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+              'If-None-Match': '*',
+            }
+          : { 'Content-Type': 'text/turtle' };
+        const createRes = await this.fetchFn(createTarget, {
           method: 'PUT',
-          headers: { 'Content-Type': 'text/turtle' },
+          headers: createHeaders,
           body: ''
         });
-        if (!createRes.ok && createRes.status !== 409) {
-          throw new Error(`Failed to create resource ${resourceUrl}: ${createRes.status} ${createRes.statusText}`);
+        if (!createRes.ok && createRes.status !== 409 && createRes.status !== 412) {
+          throw new Error(`Failed to create resource ${createTarget}: ${createRes.status} ${createRes.statusText}`);
         }
-        res = await this.fetchFn(resourceUrl, {
+        res = await this.fetchFn(patchUrl, {
           method: 'PATCH',
           headers: { 'Content-Type': 'text/n3' },
           body: patch
@@ -762,10 +1021,10 @@ export class LdpExecutor {
       }
 
       if (res.ok) {
-        await this.sparqlExecutor.invalidateHttpCache(resourceUrl);
+        await this.sparqlExecutor.invalidateHttpCache(patchUrl);
         return {
           response: res,
-          result: [{ success: true, source: resourceUrl, status: res.status, via: 'n3' }],
+          result: [{ success: true, source: patchUrl, status: res.status, via: 'n3' }],
           shouldRetry: false
         };
       }
@@ -812,7 +1071,8 @@ export class LdpExecutor {
     subject: string,
     table: PodTable,
     resourceUrl: string,
-    visited = new Set<string>()
+    visited = new Set<string>(),
+    directoryContainerUrl?: string,
   ): Promise<string[]> {
     if (visited.has(subject)) return [];
     visited.add(subject);
@@ -828,6 +1088,19 @@ export class LdpExecutor {
       const o = binding.get('o') as QueryTerm | null;
       
       if (!p || !o) return;
+
+      if (
+        directoryContainerUrl &&
+        typeof p.value === 'string' &&
+        isServerManagedContainerMetadataTriple(
+          directoryContainerUrl,
+          subject,
+          p.value,
+          o.termType === 'NamedNode' ? o.value : undefined,
+        )
+      ) {
+        return;
+      }
 
       triples.push(`<${subject}> ${this.formatTerm(p)} ${this.formatTerm(o)} .`);
 
@@ -848,7 +1121,13 @@ export class LdpExecutor {
     });
     
     for (const childSubject of childSubjects) {
-      const childTriples = await this.fetchRecursiveTriplesToDelete(childSubject, table, resourceUrl, visited);
+      const childTriples = await this.fetchRecursiveTriplesToDelete(
+        childSubject,
+        table,
+        resourceUrl,
+        visited,
+        directoryContainerUrl,
+      );
       triples.push(...childTriples);
     }
 

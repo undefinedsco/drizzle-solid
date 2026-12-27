@@ -10,8 +10,12 @@ import { describe, expect, it } from 'vitest';
 import { id, podTable, string } from '../../../../src/core/schema';
 import { DocumentResourceResolver } from '../../../../src/core/resource-resolver/document-resolver';
 import {
+  directoryMetadataResourceUrl,
   getTableSubjectTemplate,
+  isDirectoryResourceUrl,
   isOwnDirectoryMetadataRow,
+  isServerManagedContainerMetadataPredicate,
+  isServerManagedContainerMetadataTriple,
   metadataGraphIriForSubject,
   resolveDirectoryResourceMetadataLayout,
   toExplicitMetadataGraphSpec,
@@ -146,5 +150,71 @@ describe('graph<->subject ownership guard', () => {
     expect(isOwnDirectoryMetadataRow(layout, `meta:${subject}`, 'https://other.example/bob/agents/key-1/')).toBe(false);
     expect(isOwnDirectoryMetadataRow(layout, subject, subject)).toBe(false);
     expect(isOwnDirectoryMetadataRow(layout, undefined, subject)).toBe(false);
+  });
+});
+
+describe('directory-resource .meta helpers', () => {
+  it('identifies container URLs vs ordinary document URLs', () => {
+    expect(isDirectoryResourceUrl('https://pod.example/alice/agents/ha_123/')).toBe(true);
+    expect(isDirectoryResourceUrl('https://pod.example/alice/agents/ha_123/#metadata-1')).toBe(true);
+    expect(isDirectoryResourceUrl('https://pod.example/alice/agents/ha_123/.meta')).toBe(false);
+    expect(isDirectoryResourceUrl('https://pod.example/alice/.data/contacts/hc_123.ttl')).toBe(false);
+    expect(isDirectoryResourceUrl('https://pod.example/alice/.data/chat/c1/index.ttl#this')).toBe(false);
+    expect(isDirectoryResourceUrl('')).toBe(false);
+  });
+
+  it('derives the auxiliary .meta URL idempotently and strips query/hash components', () => {
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/ha_123/'))
+      .toBe('https://pod.example/alice/agents/ha_123/.meta');
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/ha_123/#metadata-1'))
+      .toBe('https://pod.example/alice/agents/ha_123/.meta');
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/ha_123/?foo=bar#metadata-1'))
+      .toBe('https://pod.example/alice/agents/ha_123/.meta');
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/ha_123/.meta'))
+      .toBe('https://pod.example/alice/agents/ha_123/.meta');
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/ha_123/.meta?x=1'))
+      .toBe('https://pod.example/alice/agents/ha_123/.meta');
+    // Only a path ending in "/.meta" counts as already being a container metadata document.
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/foo.meta/'))
+      .toBe('https://pod.example/alice/agents/foo.meta/.meta');
+    expect(directoryMetadataResourceUrl('https://pod.example/alice/agents/foo.meta'))
+      .toBe('https://pod.example/alice/agents/foo.meta/.meta');
+  });
+
+  it('distinguishes server-managed container metadata predicates and triples', () => {
+    const container = 'https://pod.example/alice/agents/ha_123/';
+    const child = `${container}#metadata-1`;
+
+    expect(isServerManagedContainerMetadataPredicate('http://purl.org/dc/terms/modified')).toBe(true);
+    expect(isServerManagedContainerMetadataPredicate('http://www.w3.org/ns/posix/stat#mtime')).toBe(true);
+    expect(isServerManagedContainerMetadataPredicate('http://www.w3.org/ns/posix/stat#size')).toBe(true);
+    expect(isServerManagedContainerMetadataPredicate('http://www.w3.org/ns/ldp#contains')).toBe(true);
+    expect(isServerManagedContainerMetadataPredicate('http://www.w3.org/ns/ma-ont#format')).toBe(true);
+    expect(isServerManagedContainerMetadataPredicate('http://purl.org/dc/terms/created')).toBe(false);
+    expect(isServerManagedContainerMetadataPredicate('http://xmlns.com/foaf/0.1/name')).toBe(false);
+
+    // Server-managed predicates apply only to the container subject itself, not inline children.
+    expect(isServerManagedContainerMetadataTriple(container, container, 'http://purl.org/dc/terms/modified')).toBe(true);
+    expect(isServerManagedContainerMetadataTriple(container, child, 'http://purl.org/dc/terms/modified')).toBe(false);
+
+    // Container / storage rdf:type triples are server-managed; domain types like foaf:Agent are client-writable.
+    expect(isServerManagedContainerMetadataTriple(
+      container,
+      container,
+      'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+      'http://www.w3.org/ns/ldp#BasicContainer',
+    )).toBe(true);
+    expect(isServerManagedContainerMetadataTriple(
+      container,
+      container,
+      'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+      'http://www.w3.org/ns/pim/space#Storage',
+    )).toBe(true);
+    expect(isServerManagedContainerMetadataTriple(
+      container,
+      container,
+      'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+      'http://xmlns.com/foaf/0.1/Agent',
+    )).toBe(false);
   });
 });

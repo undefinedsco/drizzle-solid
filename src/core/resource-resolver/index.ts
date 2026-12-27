@@ -11,8 +11,14 @@ export { DocumentResourceResolver } from './document-resolver';
 export { ResourceResolverFactoryImpl, getResourceMode } from './factory';
 export {
   DIRECTORY_METADATA_GRAPH_VARIABLE,
+  SERVER_MANAGED_CONTAINER_METADATA_PREDICATES,
+  SERVER_MANAGED_CONTAINER_METADATA_TYPES,
+  directoryMetadataResourceUrl,
   getTableSubjectTemplate,
+  isDirectoryResourceUrl,
   isOwnDirectoryMetadataRow,
+  isServerManagedContainerMetadataPredicate,
+  isServerManagedContainerMetadataTriple,
   metadataGraphIriForSubject,
   resolveDirectoryResourceMetadataLayout,
   toExplicitMetadataGraphSpec,

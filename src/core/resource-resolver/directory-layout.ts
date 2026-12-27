@@ -36,8 +36,108 @@ export interface ExplicitMetadataGraphSpec {
 
 export const DIRECTORY_METADATA_GRAPH_VARIABLE = 'metadataGraph';
 
+const RDF_TYPE_IRI = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+
+/**
+ * Predicates on a directory resource's own subject that Solid servers (CSS
+ * `ImmutableMetadataPatcher`) manage automatically in `.meta` and reject
+ * client mutations to with HTTP 409 Conflict.
+ */
+export const SERVER_MANAGED_CONTAINER_METADATA_PREDICATES: ReadonlySet<string> = new Set([
+  'http://purl.org/dc/terms/modified',
+  'http://www.w3.org/ns/posix/stat#mtime',
+  'http://www.w3.org/ns/posix/stat#size',
+  'http://www.w3.org/ns/ldp#contains',
+  'http://www.w3.org/ns/ma-ont#format',
+]);
+
+/**
+ * Container/storage `rdf:type` objects managed by the Solid server on a
+ * directory resource's `.meta` document.
+ */
+export const SERVER_MANAGED_CONTAINER_METADATA_TYPES: ReadonlySet<string> = new Set([
+  'http://www.w3.org/ns/pim/space#Storage',
+  'http://www.w3.org/ns/ldp#Container',
+  'http://www.w3.org/ns/ldp#BasicContainer',
+  'http://www.w3.org/ns/ldp#Resource',
+]);
+
 function normalizeTrailingSlash(value: string): string {
   return value.endsWith('/') ? value : `${value}/`;
+}
+
+/**
+ * True when an HTTP(S) resource URL denotes an LDP container (path ending in `/`).
+ * Per Solid Protocol §3.1 and §5.3, PATCH requests are forbidden on containers
+ * and a container's own RDF lives in its `.meta` auxiliary resource.
+ */
+export function isDirectoryResourceUrl(resourceUrl: string): boolean {
+  if (!resourceUrl) {
+    return false;
+  }
+  const withoutHash = resourceUrl.split('#', 1)[0];
+  try {
+    const parsed = new URL(withoutHash);
+    return parsed.pathname.endsWith('/');
+  } catch {
+    return withoutHash.split('?', 1)[0].endsWith('/');
+  }
+}
+
+/**
+ * Return the Solid `.meta` auxiliary metadata resource URL for a directory
+ * resource URL (e.g. `https://pod/agents/a1/` -> `https://pod/agents/a1/.meta`).
+ */
+export function directoryMetadataResourceUrl(containerUrl: string): string {
+  const withoutHash = containerUrl.split('#', 1)[0];
+  try {
+    const parsed = new URL(withoutHash);
+    parsed.search = '';
+    parsed.hash = '';
+    if (parsed.pathname.endsWith('/.meta')) {
+      return parsed.toString();
+    }
+    parsed.pathname = `${normalizeTrailingSlash(parsed.pathname)}.meta`;
+    return parsed.toString();
+  } catch {
+    const withoutQuery = withoutHash.split('?', 1)[0];
+    if (withoutQuery.endsWith('/.meta')) {
+      return withoutQuery;
+    }
+    return `${normalizeTrailingSlash(withoutQuery)}.meta`;
+  }
+}
+
+/**
+ * Whether a predicate on a directory resource's own subject is managed by the
+ * Solid server inside `.meta` (and therefore rejected with HTTP 409 if mutated
+ * by a client PATCH).
+ */
+export function isServerManagedContainerMetadataPredicate(predicateIri: string): boolean {
+  return SERVER_MANAGED_CONTAINER_METADATA_PREDICATES.has(predicateIri);
+}
+
+/**
+ * Whether a `(subject, predicate, object)` triple in a directory resource's
+ * `.meta` document is server-managed and must not be mutated or deleted by
+ * client metadata patches.
+ */
+export function isServerManagedContainerMetadataTriple(
+  containerUrl: string,
+  subjectIri: string,
+  predicateIri: string,
+  objectIri?: string,
+): boolean {
+  if (subjectIri !== containerUrl) {
+    return false;
+  }
+  if (SERVER_MANAGED_CONTAINER_METADATA_PREDICATES.has(predicateIri)) {
+    return true;
+  }
+  if (predicateIri === RDF_TYPE_IRI && objectIri !== undefined) {
+    return SERVER_MANAGED_CONTAINER_METADATA_TYPES.has(objectIri);
+  }
+  return false;
 }
 
 function readIdDefaultTemplate(table: PodTable): string | undefined {
