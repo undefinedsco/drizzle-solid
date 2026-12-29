@@ -60,6 +60,30 @@ export class SelectBuilder {
     return false;
   }
 
+  private resolveOrderByVariable(columnName: string, table: PodTable): string {
+    if (columnName === 'subject' || columnName === '@id') {
+      return 'subject';
+    }
+    const column = table.columns[columnName];
+    if (column && getPredicateForColumn(column, table) === '@id') {
+      return 'subject';
+    }
+    return columnName;
+  }
+
+  private buildOrderByClause(
+    orderBy: Array<{ column: string; direction: 'asc' | 'desc' }>,
+    table: PodTable,
+  ) {
+    return orderBy.map((item) => ({
+      expression: {
+        termType: 'Variable',
+        value: this.resolveOrderByVariable(item.column, table),
+      },
+      descending: item.direction === 'desc',
+    }));
+  }
+
   convertSelect(ast: any, table: PodTable, targetGraph?: string, fromSources?: string[], allowGraphVariable = true, metadataGraph?: ExplicitMetadataGraphSpec): SPARQLQuery {
     const wherePatterns = metadataGraph
       ? this.bindExplicitMetadataGraph(
@@ -106,10 +130,7 @@ export class SelectBuilder {
     }
 
     if (Array.isArray(ast.orderBy) && ast.orderBy.length > 0) {
-      selectQuery.order = ast.orderBy.map((item: { column: string; direction: 'asc' | 'desc' }) => ({
-        expression: { termType: 'Variable', value: item.column },
-        descending: item.direction === 'desc'
-      }));
+      selectQuery.order = this.buildOrderByClause(ast.orderBy, table);
     }
 
     // Add GROUP BY clause
@@ -482,10 +503,7 @@ export class SelectBuilder {
       selectQuery.offset = operation.offset;
     }
     if (operation.orderBy && operation.orderBy.length > 0) {
-      selectQuery.order = operation.orderBy.map(item => ({
-        expression: { termType: 'Variable', value: item.column },
-        descending: item.direction === 'desc'
-      }));
+      selectQuery.order = this.buildOrderByClause(operation.orderBy, table);
     }
     if (operation.distinct) {
       selectQuery.distinct = true;

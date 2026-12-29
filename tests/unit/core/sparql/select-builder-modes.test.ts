@@ -214,4 +214,88 @@ describe('SelectBuilder mode handling', () => {
       expect(result.query).toContain('https://pod.example/data/tags.ttl/tag-2');
     });
   });
+
+  describe('ORDER BY virtual @id column handling', () => {
+    const messagesTable = podTable('messages', {
+      id: id(),
+      createdAt: string('createdAt').predicate('https://schema.org/dateCreated'),
+    }, {
+      base: '/data/messages/',
+      type: 'https://schema.org/Message',
+      namespace: ns,
+    });
+
+    it('maps virtual @id to bound ?subject in convertSelect ORDER BY', () => {
+      const result = builder.convertSelect({
+        type: 'select',
+        select: { id: 'id', createdAt: 'createdAt' },
+        orderBy: [
+          { column: 'createdAt', direction: 'desc' },
+          { column: 'id', direction: 'asc' },
+        ],
+      }, messagesTable);
+
+      expect(result.query).toMatch(/ORDER BY\s+DESC\s*\(\?createdAt\)\s+\(\?subject\)/);
+      expect(result.query).not.toMatch(/ORDER BY.*\?id\b/);
+    });
+
+    it('maps virtual @id to bound ?subject in convertSimpleSelect ORDER BY', () => {
+      const result = builder.convertSimpleSelect({
+        table: messagesTable,
+        orderBy: [
+          { column: 'createdAt', direction: 'desc' },
+          { column: 'id', direction: 'asc' },
+        ],
+      });
+
+      expect(result.query).toMatch(/ORDER BY\s+DESC\s*\(\?createdAt\)\s+\(\?subject\)/);
+      expect(result.query).not.toMatch(/ORDER BY.*\?id\b/);
+    });
+
+    it('maps custom-named @id columns and literal @id to ?subject in ORDER BY', () => {
+      const customNameTable = podTable('items', {
+        identifier: id('identifier'),
+        name: string('name').predicate('https://schema.org/name'),
+      }, {
+        base: '/data/items/',
+        type: 'https://schema.org/Thing',
+        namespace: ns,
+      });
+
+      const byCustomName = builder.convertSimpleSelect({
+        table: customNameTable,
+        orderBy: [{ column: 'identifier', direction: 'asc' }],
+      });
+      expect(byCustomName.query).toMatch(/ORDER BY\s+\(\?subject\)/);
+      expect(byCustomName.query).not.toMatch(/ORDER BY.*\?identifier\b/);
+
+      const byAtId = builder.convertSimpleSelect({
+        table: messagesTable,
+        orderBy: [{ column: '@id', direction: 'desc' }],
+      });
+      expect(byAtId.query).toMatch(/ORDER BY\s+DESC\s*\(\?subject\)/);
+      expect(byAtId.query).not.toContain('?@id');
+    });
+
+    it('preserves real custom-predicate id columns in ORDER BY', () => {
+      const customPredTable = podTable('records', {
+        id: string('id').primaryKey().predicate('https://schema.org/identifier'),
+        createdAt: string('createdAt').predicate('https://schema.org/dateCreated'),
+      }, {
+        base: '/data/records/',
+        type: 'https://schema.org/Thing',
+        namespace: ns,
+      });
+
+      const result = builder.convertSimpleSelect({
+        table: customPredTable,
+        orderBy: [
+          { column: 'createdAt', direction: 'desc' },
+          { column: 'id', direction: 'asc' },
+        ],
+      });
+
+      expect(result.query).toMatch(/ORDER BY\s+DESC\s*\(\?createdAt\)\s+\(\?id\)/);
+    });
+  });
 });
