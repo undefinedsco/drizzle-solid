@@ -246,6 +246,12 @@ export class UpdateBuilder {
             return;
           }
 
+          if (column.options?.isArray || column.dataType === 'array') {
+            const result = this.tripleBuilder.buildInsert(subjectUri, column, value, table);
+            triples.push(...result.triples.map(this.toSparqlJsTriple), ...(result.childTriples?.map(this.toSparqlJsTriple) ?? []));
+            return;
+          }
+
           const formatted = this.formatValueOrThrow(value, column, table, row);
           const objectTerm = this.parseTermString(formatted as string);
 
