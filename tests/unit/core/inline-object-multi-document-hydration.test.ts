@@ -88,4 +88,56 @@ describe('inline object hydration across document resources', () => {
       }),
     ]));
   });
+
+  const setup = (count: number) => {
+    const parents = Array.from({ length: count }, (_, index) => `https://pod.example/data/records/${index}/index.ttl#this`);
+    let active = 0;
+    let mostActive = 0;
+    const executeQueryWithSource = vi.fn(async (_query: unknown, source: string) => {
+      active += 1;
+      mostActive = Math.max(mostActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      active -= 1;
+      return [{ parent: `${source}#this`, linkPred: `${namespace.uri}metadata`, child: `${source}#metadata-1`, pred: `${namespace.uri}roomId`, obj: source }];
+    });
+    const session = {
+      execute: vi.fn(async () => parents.map((parent, index) => ({
+        '@id': parent, subject: parent, id: `${index}/index.ttl#this`, title: `T${index}`, metadata: parent.replace('#this', '#metadata-1'),
+      }))),
+      executeSql: vi.fn(),
+      select: vi.fn(),
+      getDialect: () => ({ getSPARQLExecutor: () => ({ executeQueryWithSource }), getPodUrl: () => 'https://pod.example/' }),
+    } as any;
+    return { session, executeQueryWithSource, mostActive: () => mostActive };
+  };
+
+  it('reads no document again when no inline object is selected', async () => {
+    const { session, executeQueryWithSource } = setup(3);
+
+    const rows = await new SelectQueryBuilder(session, { name: records.title }).from(records).execute();
+
+    expect(rows).toEqual([{ name: 'T0' }, { name: 'T1' }, { name: 'T2' }]);
+    expect(executeQueryWithSource).not.toHaveBeenCalled();
+  });
+
+  it('still hydrates an inline object that is selected, also under another name', async () => {
+    const { session, executeQueryWithSource } = setup(2);
+
+    const rows = await new SelectQueryBuilder(session, { info: records.metadata }).from(records).execute() as any[];
+
+    expect(executeQueryWithSource).toHaveBeenCalledTimes(2);
+    expect(rows.map((row) => row.info.roomId)).toEqual([
+      'https://pod.example/data/records/0/index.ttl',
+      'https://pod.example/data/records/1/index.ttl',
+    ]);
+  });
+
+  it('reads documents at the same time, but not all of a large result at once', async () => {
+    const { session, mostActive } = setup(20);
+
+    const rows = await new SelectQueryBuilder(session).from(records).execute() as any[];
+
+    expect(rows.map((row) => row.metadata.roomId)).toEqual(Array.from({ length: 20 }, (_, index) => `https://pod.example/data/records/${index}/index.ttl`));
+    expect(mostActive()).toBe(8);
+  });
 });

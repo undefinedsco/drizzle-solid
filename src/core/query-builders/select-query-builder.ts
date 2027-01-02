@@ -15,6 +15,9 @@ import { assertPublicCursorCondition, assertPublicWhereCondition, assertPublicWh
 import { parsePodResourceRef } from '../resource-reference';
 import { resolveDirectoryResourceMetadataLayout } from '../resource-resolver/directory-layout';
 
+/** Documents read at the same time to hydrate inline objects. */
+const INLINE_SOURCE_CONCURRENCY = 8;
+
 export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
   static readonly [entityKind] = 'SelectQueryBuilder';
 
@@ -1250,6 +1253,28 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
     });
   }
 
+  /**
+   * Columns the caller asked for, or undefined when all of them may be needed.
+   * Joined rows are projected by alias after hydration, so they keep every column.
+   */
+  private selectedColumnNames(): Set<string> | undefined {
+    if (!this.selectedFields || this.joins.length > 0) {
+      return undefined;
+    }
+    const names = new Set<string>();
+    for (const field of Object.values(this.selectedFields)) {
+      if (isAggregateExpression(field)) {
+        continue;
+      }
+      const column = this.resolveSelectFieldColumn(field)?.column;
+      if (!column) {
+        return undefined;
+      }
+      names.add(column);
+    }
+    return names;
+  }
+
   private async hydrateInlineColumns(
     rows: Record<string, any>[],
     table: PodTable<any>,
@@ -1258,8 +1283,9 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
     if (!rows.length) {
       return rows;
     }
+    const selectedColumns = this.selectedColumnNames();
     const inlineColumns = (Object.values(table.columns ?? {}) as PodColumnBase[]).filter((col) =>
-      this.isInlineObjectColumn(col)
+      this.isInlineObjectColumn(col) && (!selectedColumns || selectedColumns.has(col.name))
     );
     if (inlineColumns.length === 0) {
       return rows;
@@ -1302,7 +1328,7 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
       parentIrisBySource.set(sourceUrl, list);
     }
 
-    for (const [sourceUrl, sourceParentIris] of parentIrisBySource.entries()) {
+    const readSource = async ([sourceUrl, sourceParentIris]: [string, string[]]): Promise<any[]> => {
       const parentClause = sourceParentIris.map((iri) => `<${iri}>`).join(' ');
       const sparql = {
         type: 'SELECT' as const,
@@ -1314,8 +1340,16 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
 }`,
         prefixes: {}
       };
-      const bindings = await executor.executeQueryWithSource(sparql, sourceUrl);
-      resultBindings.push(...bindings);
+      return executor.executeQueryWithSource(sparql, sourceUrl);
+    };
+    const sources = Array.from(parentIrisBySource.entries());
+    for (let start = 0; start < sources.length; start += INLINE_SOURCE_CONCURRENCY) {
+      const batch = await Promise.all(sources.slice(start, start + INLINE_SOURCE_CONCURRENCY).map(readSource));
+      for (const bindings of batch) {
+        for (const binding of bindings) {
+          resultBindings.push(binding);
+        }
+      }
     }
 
     const inlineNamespace = table.config.namespace?.uri ?? (table.config.namespace as any);
