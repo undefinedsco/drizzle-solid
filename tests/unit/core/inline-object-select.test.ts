@@ -52,6 +52,27 @@ describe('a select with inline objects on an endpoint', () => {
     expect(rows.some((entry) => Object.keys(entry).some((key) => key.startsWith('__inline')))).toBe(false);
   });
 
+  it('keeps the facts of an object once when another column has several values', async () => {
+    const notes = table({ readers: string('readers').array().predicate(`${ns}reader`) });
+    const facts: Array<[string, string]> = [['color', 'red'], ['size', 'big']];
+    const { db } = setup(['anna', 'ben', 'cleo'].flatMap((reader) => row('a', facts).map((entry) => ({ ...entry, readers: literal(reader) }))));
+
+    const rows = await db.select().from(notes).execute() as any[];
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].readers).toEqual(['anna', 'ben', 'cleo']);
+    expect(rows[0].metadata).toMatchObject({ color: 'red', size: 'big' });
+  });
+
+  it('keeps several values of one fact', async () => {
+    const notes = table();
+    const { db } = setup(row('a', [['tag', 'x'], ['tag', 'y']]));
+
+    const [note] = await db.select().from(notes).execute() as any[];
+
+    expect(note.metadata.tag).toEqual(['x', 'y']);
+  });
+
   it('leaves the query alone when no inline object is selected', async () => {
     const notes = table();
     const { db, requests } = setup(row('a', []));
