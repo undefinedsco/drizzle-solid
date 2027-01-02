@@ -1290,6 +1290,9 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
    * separately: every entry is a row already, and joining would multiply them.
    */
   private planInlineObjects(table: PodTable<any>): InlineObjectRead | undefined {
+    if (!this.session.getDialect().readsInlineObjectsFromEndpoint?.()) {
+      return undefined;
+    }
     const columns = this.selectedInlineColumns(table);
     if (columns.length === 0 || this.isDistinct || columns.some((col) => col.dataType === 'array')) {
       return undefined;
@@ -1366,9 +1369,9 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
 
     // Usually the select brought them along. What it could not (see
     // planInlineObjects) the same endpoint answers in one request. Documents are
-    // read only when there is none, when a single one holds everything, or for
+    // read when it is not to be asked, when there is none, when a single one holds everything, or for
     // directory resources, whose facts are in the metadata of each resource.
-    const queryEndpoint = !knownBindings && parentIrisBySource.size > 1 && !this.isDirectoryResourceTable()
+    const queryEndpoint = this.session.getDialect().readsInlineObjectsFromEndpoint?.() && !knownBindings && parentIrisBySource.size > 1 && !this.isDirectoryResourceTable()
       ? this.session.getDialect().resolveSelectEndpoint?.(table)
       : undefined;
     if (queryEndpoint) {

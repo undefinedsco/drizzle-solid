@@ -18,14 +18,14 @@ const table = (columns: Record<string, any> = {}) => podTable('Note', {
   namespace: { prefix: 'ex', uri: ns }, subjectTemplate: '{id}.ttl#this',
 });
 
-function setup(bindings: Record<string, unknown>[]) {
+function setup(bindings: Record<string, unknown>[], inlineObjectsFromEndpoint = true) {
   const requests: string[] = [];
   const fetch = vi.fn(async (input: any, init: any = {}) => {
     const url = new URL(String(input.url ?? input));
     requests.push(init.body ?? url.searchParams.get('query') ?? `${init.method ?? 'GET'} ${url.pathname}`);
     return new Response(JSON.stringify({ head: {}, results: { bindings } }), { headers: { 'content-type': 'application/sparql-results+json' } });
   });
-  const db = drizzle({ fetch, info: { webId: `${pod}profile/card#me`, isLoggedIn: true } } as any, { podUrl: pod, resourcePreparation: 'off' } as any);
+  const db = drizzle({ fetch, info: { webId: `${pod}profile/card#me`, isLoggedIn: true } } as any, { podUrl: pod, resourcePreparation: 'off', inlineObjectsFromEndpoint } as any);
   return { db, requests };
 }
 
@@ -50,6 +50,17 @@ describe('a select with inline objects on an endpoint', () => {
     expect(query.trimEnd().split('\n').at(-1)).toMatch(/^ORDER BY/);
     expect(rows.map(({ title, metadata }) => [title, metadata?.color, metadata?.size])).toEqual([['b', 'red', 'big'], ['a', undefined, undefined], ['c', 'blue', undefined]]);
     expect(rows.some((entry) => Object.keys(entry).some((key) => key.startsWith('__inline')))).toBe(false);
+  });
+
+  it('sends the plain query and reads the document unless that is turned on', async () => {
+    const notes = table();
+    const { db, requests } = setup([{ subject: uri(`${pod}notes/a.ttl#this`), title: literal('a'), metadata: uri(`${pod}notes/a.ttl#meta`) }], false);
+
+    await db.select().from(notes).execute().catch(() => undefined);
+
+    expect(requests[0]).toContain('SELECT');
+    expect(requests.some((request) => request.includes('__inline'))).toBe(false);
+    expect(requests).toContain('GET /notes/a.ttl');
   });
 
   it('keeps the facts of an object once when another column has several values', async () => {
