@@ -72,6 +72,13 @@ export interface PodDialectConfig {
    * - `undefined` keeps the previous behavior; the shared table is never mutated.
    */
   sparqlEndpoint?: string | SparqlEndpointResolver;
+  /**
+   * Read the inline objects of a collection SELECT from its SPARQL endpoint, in the same query as the rows.
+   *
+   * Off by default: the documents of the rows are read instead. The query is a
+   * nested SELECT with an OPTIONAL join; turn it on only for an endpoint known to answer that reliably.
+   */
+  inlineObjectsFromEndpoint?: boolean;
   disableInteropDiscovery?: boolean;
   /**
    * Controls implicit LDP container/resource probes before ORM operations.
@@ -847,6 +854,11 @@ export class PodDialect {
    */
   private getFetchForEndpoint(endpoint: string): typeof fetch {
     return getFetchForOrigin(endpoint, this.podUrl, this.runtime.getFetch());
+  }
+
+  /** Whether inline objects are asked from the endpoint of their rows. */
+  readsInlineObjectsFromEndpoint(): boolean {
+    return this.config.inlineObjectsFromEndpoint === true;
   }
 
   /** The endpoint that answers a collection SELECT of this table, or undefined when its documents are read. */

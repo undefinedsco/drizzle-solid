@@ -148,7 +148,7 @@ describe('inline object hydration across document resources', () => {
       const source = `https://pod.example/data/records/${index}/index.ttl`;
       return { parent: `${source}#this`, linkPred: `${namespace.uri}metadata`, child: `${source}#metadata-1`, pred: `${namespace.uri}roomId`, obj: source };
     }));
-    const dialect = { ...session.getDialect(), resolveSelectEndpoint: () => endpoint, querySelectEndpoint };
+    const dialect = { ...session.getDialect(), readsInlineObjectsFromEndpoint: () => true, resolveSelectEndpoint: () => endpoint, querySelectEndpoint };
     session.getDialect = () => dialect;
 
     const rows = await new SelectQueryBuilder(session).from(records).execute() as any[];

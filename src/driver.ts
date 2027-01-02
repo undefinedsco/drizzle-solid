@@ -62,6 +62,11 @@ export interface SolidDrizzleConfig<TSchema extends Record<string, unknown> = Re
    */
   sparqlEndpoint?: PodDialectConfig['sparqlEndpoint'];
   /**
+   * Ask the endpoint for inline objects in the same query as their rows, instead
+   * of reading the documents of the rows. Off by default.
+   */
+  inlineObjectsFromEndpoint?: PodDialectConfig['inlineObjectsFromEndpoint'];
+  /**
    * Controls implicit LDP container/resource probes before ORM operations.
    * Use `off` when the Pod runtime or sidecar owns path creation and direct writes
    * should not be blocked by HEAD/container preparation probes.
@@ -89,6 +94,7 @@ export function drizzle<TSchema extends Record<string, unknown> = Record<string,
     disableInteropDiscovery: config?.disableInteropDiscovery,
     podUrl: config?.podUrl ?? session.info.podUrl,
     sparqlEndpoint: config?.sparqlEndpoint,
+    inlineObjectsFromEndpoint: config?.inlineObjectsFromEndpoint,
     resourcePreparation: config?.resourcePreparation,
     storageTTL: config?.storageTTL,
     debug: config?.debug ?? config?.logger,
