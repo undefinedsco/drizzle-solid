@@ -1328,9 +1328,9 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
       parentIrisBySource.set(sourceUrl, list);
     }
 
-    const readSource = async ([sourceUrl, sourceParentIris]: [string, string[]]): Promise<any[]> => {
-      const parentClause = sourceParentIris.map((iri) => `<${iri}>`).join(' ');
-      const sparql = {
+    const buildQuery = (iris: string[]) => {
+      const parentClause = iris.map((iri) => `<${iri}>`).join(' ');
+      return {
         type: 'SELECT' as const,
         query: `SELECT ?parent ?linkPred ?child ?pred ?obj WHERE {
   VALUES ?parent { ${parentClause} }
@@ -1340,9 +1340,21 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
 }`,
         prefixes: {}
       };
-      return executor.executeQueryWithSource(sparql, sourceUrl);
     };
-    const sources = Array.from(parentIrisBySource.entries());
+    const readSource = ([sourceUrl, iris]: [string, string[]]): Promise<any[]> =>
+      executor.executeQueryWithSource(buildQuery(iris), sourceUrl);
+
+    // The endpoint that answered the select can answer this as well, in one
+    // request. Documents are read only when there is none, when a single one
+    // holds everything, or for directory resources, whose facts are in the
+    // metadata of each resource.
+    const queryEndpoint = parentIrisBySource.size > 1 && !this.isDirectoryResourceTable()
+      ? this.session.getDialect().resolveSelectEndpoint?.(table)
+      : undefined;
+    if (queryEndpoint) {
+      resultBindings.push(...await this.session.getDialect().querySelectEndpoint(queryEndpoint, buildQuery(parentIris)));
+    }
+    const sources = queryEndpoint ? [] : Array.from(parentIrisBySource.entries());
     for (let start = 0; start < sources.length; start += INLINE_SOURCE_CONCURRENCY) {
       const batch = await Promise.all(sources.slice(start, start + INLINE_SOURCE_CONCURRENCY).map(readSource));
       for (const bindings of batch) {

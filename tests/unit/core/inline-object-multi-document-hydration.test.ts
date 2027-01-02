@@ -140,4 +140,23 @@ describe('inline object hydration across document resources', () => {
     expect(rows.map((row) => row.metadata.roomId)).toEqual(Array.from({ length: 20 }, (_, index) => `https://pod.example/data/records/${index}/index.ttl`));
     expect(mostActive()).toBe(8);
   });
+
+  it('asks the endpoint once instead of reading documents, when the table has one', async () => {
+    const { session, executeQueryWithSource } = setup(20);
+    const endpoint = 'https://pod.example/data/-/sparql';
+    const querySelectEndpoint = vi.fn(async (_endpoint: string, _query: { query: string }) => Array.from({ length: 20 }, (_, index) => {
+      const source = `https://pod.example/data/records/${index}/index.ttl`;
+      return { parent: `${source}#this`, linkPred: `${namespace.uri}metadata`, child: `${source}#metadata-1`, pred: `${namespace.uri}roomId`, obj: source };
+    }));
+    const dialect = { ...session.getDialect(), resolveSelectEndpoint: () => endpoint, querySelectEndpoint };
+    session.getDialect = () => dialect;
+
+    const rows = await new SelectQueryBuilder(session).from(records).execute() as any[];
+
+    expect(executeQueryWithSource).not.toHaveBeenCalled();
+    expect(querySelectEndpoint).toHaveBeenCalledTimes(1);
+    expect(querySelectEndpoint.mock.calls[0][0]).toBe(endpoint);
+    expect(querySelectEndpoint.mock.calls[0][1].query).toContain('<https://pod.example/data/records/19/index.ttl#this>');
+    expect(rows.map((row) => row.metadata.roomId)).toEqual(Array.from({ length: 20 }, (_, index) => `https://pod.example/data/records/${index}/index.ttl`));
+  });
 });
