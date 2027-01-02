@@ -849,6 +849,21 @@ export class PodDialect {
     return getFetchForOrigin(endpoint, this.podUrl, this.runtime.getFetch());
   }
 
+  /** The endpoint that answers a collection SELECT of this table, or undefined when its documents are read. */
+  resolveSelectEndpoint(table: PodTable): string | undefined {
+    const bound = this.resolveBoundSelectEndpoint(table);
+    if (bound) {
+      return bound;
+    }
+    const resource = this.resolveTableResource(table);
+    return resource.mode === 'sparql' ? resource.endpoint : undefined;
+  }
+
+  /** Run a further SELECT on the endpoint of {@link resolveSelectEndpoint}. */
+  async querySelectEndpoint(endpoint: string, sparqlQuery: SPARQLQuery): Promise<any[]> {
+    return this.executeOnSparqlEndpoint(endpoint, sparqlQuery);
+  }
+
   private async executeOnSparqlEndpoint(endpoint: string, sparqlQuery: SPARQLQuery): Promise<unknown[]> {
     const fetchFn = this.getFetchForEndpoint(endpoint);
 

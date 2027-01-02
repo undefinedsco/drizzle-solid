@@ -40,6 +40,9 @@ type SPARQLJSONResult = {
   };
 };
 
+/** Servers and proxies commonly refuse request lines over 8 KiB; longer queries are posted. */
+const MAX_QUERY_URL_LENGTH = 6_000;
+
 export class ComunicaSPARQLExecutor {
   protected sources: string[];
   protected fetchFn: typeof fetch;
@@ -798,11 +801,20 @@ export class ComunicaSPARQLExecutor {
   ): Promise<unknown[]> {
     const endpoint = new URL(sourceUrl);
     endpoint.searchParams.set('query', sparqlQuery.query);
-    const response = await this.fetchFn(endpoint, {
-      headers: {
-        Accept: 'application/sparql-results+json'
-      }
-    });
+    const response = endpoint.href.length <= MAX_QUERY_URL_LENGTH
+      ? await this.fetchFn(endpoint, {
+          headers: {
+            Accept: 'application/sparql-results+json'
+          }
+        })
+      : await this.fetchFn(new URL(sourceUrl), {
+          method: 'POST',
+          headers: {
+            Accept: 'application/sparql-results+json',
+            'Content-Type': 'application/sparql-query'
+          },
+          body: sparqlQuery.query
+        });
 
     if (!response.ok) {
       const responseBody = (await response.text()).trim();

@@ -36,6 +36,13 @@ export interface OrderByDescriptor {
   direction: 'asc' | 'desc';
 }
 
+/** Inline objects wanted along with the rows of a SELECT. */
+export interface InlineObjectRead {
+  predicates: string[];
+  /** Set by an execution that read them in the same query. */
+  bindings?: any[];
+}
+
 export interface SelectQueryPlan {
   baseTable: GenericPodTable;
   baseAlias: string;
@@ -53,4 +60,5 @@ export interface SelectQueryPlan {
   offset?: number;
   aliasToTable: Map<string, GenericPodTable>;
   tableToAlias: Map<GenericPodTable, string>;
+  inlineObjects?: InlineObjectRead;
 }

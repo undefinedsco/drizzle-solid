@@ -12,6 +12,7 @@ import {
   type DirectoryResourceMetadataLayout,
   type ExplicitMetadataGraphSpec,
 } from '../resource-resolver/directory-layout';
+import { splitInlineObjects, withInlineObjects } from './inline-object-select';
 import type { ExecutionStrategy, SelectExecutionOptions } from './types';
 
 export interface SparqlStrategyDependencies {
@@ -196,6 +197,13 @@ export class SparqlStrategy implements ExecutionStrategy {
       sparqlQuery = this.sparqlConverter.convertSelectPlan(plan, targetGraph, undefined, allowGraphVariable, metadataGraph);
     }
 
+    // An endpoint holds the inline objects as well, so they come with the rows.
+    const inlineObjects = sourceType === 'sparql' && !metadataGraph ? plan.inlineObjects : undefined;
+    const joinedQuery = inlineObjects && withInlineObjects(sparqlQuery, inlineObjects);
+    if (joinedQuery) {
+      sparqlQuery = joinedQuery;
+    }
+
     let rows: any[];
     if (isSameOrigin(sourceUrl, this.podUrl)) {
       rows = await this.sparqlExecutor.executeQueryWithSource(
@@ -216,6 +224,10 @@ export class SparqlStrategy implements ExecutionStrategy {
         sourceUrl,
         sourceType
       );
+    }
+
+    if (joinedQuery) {
+      rows = splitInlineObjects(rows, inlineObjects);
     }
 
     const projectedMetadataGraph = sparqlQuery.metadataGraphVariable

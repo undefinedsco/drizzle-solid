@@ -3,7 +3,7 @@ import { PodTable, PodColumnBase, InferTableData } from '../schema';
 import { QueryCondition, type PublicQueryCondition, type PublicWhereObject, and, eq, inArray } from '../query-conditions';
 import { AggregateExpression, isAggregateExpression } from '../aggregates';
 import { PodOperation } from '../pod-dialect';
-import { SelectQueryPlan } from '../select-plan';
+import type { InlineObjectRead, SelectQueryPlan } from '../select-plan';
 import {
   SelectField, SelectFieldMap, JoinType, ColumnReference, ResolvedJoinCondition, SessionInterface
 } from './types';
@@ -14,6 +14,9 @@ import { SelectionAliasExpression } from '../expressions';
 import { assertPublicCursorCondition, assertPublicWhereCondition, assertPublicWhereObject, conditionTargetsReservedIdentifier } from '../query-where-policy';
 import { parsePodResourceRef } from '../resource-reference';
 import { resolveDirectoryResourceMetadataLayout } from '../resource-resolver/directory-layout';
+
+/** Documents read at the same time to hydrate inline objects. */
+const INLINE_SOURCE_CONCURRENCY = 8;
 
 export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
   static readonly [entityKind] = 'SelectQueryBuilder';
@@ -613,7 +616,10 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
         orderBy: shouldDeferQueryModifiers || this.orderByClauses.length === 0 ? undefined : this.orderByClauses,
         distinct: this.isDistinct || undefined
       };
-      operation.plan = executionPlan;
+      const inlineObjects = hasJoins || useAggregateFallback || this.groupByColumns.length > 0 || this.hasAggregateSelection()
+        ? undefined
+        : this.planInlineObjects(this.selectedTable);
+      operation.plan = inlineObjects ? { ...executionPlan, inlineObjects } : executionPlan;
 
       if (this.groupByColumns.length === 0 && this.hasMixedAggregateSelection()) {
         throw new Error('Mixed aggregate and non-aggregate selections require groupBy columns');
@@ -665,7 +671,7 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
       }
 
       if (this.selectedTable) {
-        finalRows = await this.hydrateInlineColumns(finalRows, this.selectedTable, !hasJoins);
+        finalRows = await this.hydrateInlineColumns(finalRows, this.selectedTable, !hasJoins, inlineObjects?.bindings);
       }
 
       if (hasJoins) {
@@ -1250,17 +1256,57 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
     });
   }
 
+  /**
+   * Columns the caller asked for, or undefined when all of them may be needed.
+   * Joined rows are projected by alias after hydration, so they keep every column.
+   */
+  private selectedColumnNames(): Set<string> | undefined {
+    if (!this.selectedFields || this.joins.length > 0) {
+      return undefined;
+    }
+    const names = new Set<string>();
+    for (const field of Object.values(this.selectedFields)) {
+      if (isAggregateExpression(field)) {
+        continue;
+      }
+      const column = this.resolveSelectFieldColumn(field)?.column;
+      if (!column) {
+        return undefined;
+      }
+      names.add(column);
+    }
+    return names;
+  }
+
+  private selectedInlineColumns(table: PodTable<any>): PodColumnBase[] {
+    const selectedColumns = this.selectedColumnNames();
+    return (Object.values(table.columns ?? {}) as PodColumnBase[]).filter((col) =>
+      this.isInlineObjectColumn(col) && (!selectedColumns || selectedColumns.has(col.name))
+    );
+  }
+
+  /**
+   * Inline objects that can be joined to the rows. Lists of them are read
+   * separately: every entry is a row already, and joining would multiply them.
+   */
+  private planInlineObjects(table: PodTable<any>): InlineObjectRead | undefined {
+    const columns = this.selectedInlineColumns(table);
+    if (columns.length === 0 || this.isDistinct || columns.some((col) => col.dataType === 'array')) {
+      return undefined;
+    }
+    return { predicates: columns.map((col) => col.getPredicate(table.config.namespace as any)) };
+  }
+
   private async hydrateInlineColumns(
     rows: Record<string, any>[],
     table: PodTable<any>,
-    mergeRows = true
+    mergeRows = true,
+    knownBindings?: any[]
   ): Promise<Record<string, any>[]> {
     if (!rows.length) {
       return rows;
     }
-    const inlineColumns = (Object.values(table.columns ?? {}) as PodColumnBase[]).filter((col) =>
-      this.isInlineObjectColumn(col)
-    );
+    const inlineColumns = this.selectedInlineColumns(table);
     if (inlineColumns.length === 0) {
       return rows;
     }
@@ -1293,7 +1339,7 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
       .join(' ');
 
     const executor = this.session.getDialect().getSPARQLExecutor();
-    const resultBindings: any[] = [];
+    const resultBindings: any[] = knownBindings ? [...knownBindings] : [];
     const parentIrisBySource = new Map<string, string[]>();
     for (const parentIri of parentIris) {
       const sourceUrl = this.inferSourceFromChild(parentIri, table);
@@ -1302,9 +1348,9 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
       parentIrisBySource.set(sourceUrl, list);
     }
 
-    for (const [sourceUrl, sourceParentIris] of parentIrisBySource.entries()) {
-      const parentClause = sourceParentIris.map((iri) => `<${iri}>`).join(' ');
-      const sparql = {
+    const buildQuery = (iris: string[]) => {
+      const parentClause = iris.map((iri) => `<${iri}>`).join(' ');
+      return {
         type: 'SELECT' as const,
         query: `SELECT ?parent ?linkPred ?child ?pred ?obj WHERE {
   VALUES ?parent { ${parentClause} }
@@ -1314,8 +1360,28 @@ export class SelectQueryBuilder<TTable extends PodTable<any> = PodTable<any>> {
 }`,
         prefixes: {}
       };
-      const bindings = await executor.executeQueryWithSource(sparql, sourceUrl);
-      resultBindings.push(...bindings);
+    };
+    const readSource = ([sourceUrl, iris]: [string, string[]]): Promise<any[]> =>
+      executor.executeQueryWithSource(buildQuery(iris), sourceUrl);
+
+    // Usually the select brought them along. What it could not (see
+    // planInlineObjects) the same endpoint answers in one request. Documents are
+    // read only when there is none, when a single one holds everything, or for
+    // directory resources, whose facts are in the metadata of each resource.
+    const queryEndpoint = !knownBindings && parentIrisBySource.size > 1 && !this.isDirectoryResourceTable()
+      ? this.session.getDialect().resolveSelectEndpoint?.(table)
+      : undefined;
+    if (queryEndpoint) {
+      resultBindings.push(...await this.session.getDialect().querySelectEndpoint(queryEndpoint, buildQuery(parentIris)));
+    }
+    const sources = queryEndpoint || knownBindings ? [] : Array.from(parentIrisBySource.entries());
+    for (let start = 0; start < sources.length; start += INLINE_SOURCE_CONCURRENCY) {
+      const batch = await Promise.all(sources.slice(start, start + INLINE_SOURCE_CONCURRENCY).map(readSource));
+      for (const bindings of batch) {
+        for (const binding of bindings) {
+          resultBindings.push(binding);
+        }
+      }
     }
 
     const inlineNamespace = table.config.namespace?.uri ?? (table.config.namespace as any);
