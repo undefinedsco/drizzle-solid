@@ -52,19 +52,25 @@ ${inner}
   };
 }
 
-/** Separate the facts of inline objects from the rows they were joined to. */
+/**
+ * Separate the facts of inline objects from the rows they were joined to.
+ *
+ * A subject with several values of another column has several rows, and each of
+ * them carries all facts. A graph holds a fact once, so repeated ones are dropped.
+ */
 export function splitInlineObjects(joined: any[], read: InlineObjectRead): any[] {
   const rows = new Map<string, any>();
-  const bindings: any[] = [];
+  const facts = new Map<string, any>();
   for (const { [LINK]: linkPred, [CHILD]: child, [PREDICATE]: pred, [VALUE]: obj, ...row } of joined) {
     const key = JSON.stringify(row);
     if (!rows.has(key)) {
       rows.set(key, row);
     }
     if (linkPred !== undefined && child !== undefined) {
-      bindings.push({ parent: row.subject, linkPred, child, pred, obj });
+      const fact = { parent: row.subject, linkPred, child, pred, obj };
+      facts.set(JSON.stringify(fact), fact);
     }
   }
-  read.bindings = bindings;
+  read.bindings = Array.from(facts.values());
   return Array.from(rows.values());
 }
