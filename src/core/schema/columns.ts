@@ -1,4 +1,5 @@
 import { entityKind } from 'drizzle-orm';
+import { isSameKind } from './same-kind';
 import { 
   ColumnBuilderDataType, PodColumnOptions, NamespaceConfig, 
   RdfTermInput, resolveTermIri, formatDecimalLiteral 
@@ -179,6 +180,11 @@ export abstract class PodColumnBase<
   TElement extends ColumnBuilderDataType | null = null
 > {
   static readonly [entityKind] = 'PodColumn';
+
+  /** Only the base class is matched by kind; its subclasses keep the normal check. */
+  static [Symbol.hasInstance](this: unknown, value: unknown): boolean {
+    return this === PodColumnBase ? isSameKind(PodColumnBase, value) : Function.prototype[Symbol.hasInstance].call(this, value);
+  }
   
   public declare readonly _traits: [TNotNull, THasDefault, TElement];
 

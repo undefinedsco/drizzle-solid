@@ -1,4 +1,5 @@
 import { entityKind } from 'drizzle-orm';
+import { isSameKind } from './same-kind';
 import { 
   NamespaceConfig, PodTableOptions, PodTableMapping, 
   PodColumnMapping, resolveTermIri, RdfTermInput, TableHooks,
@@ -49,6 +50,11 @@ export interface PodTableInitializer {
 
 export class PodTable<TColumns extends Record<string, PodColumnBase<any, any, any, any>> = Record<string, PodColumnBase<any, any, any, any>>> {
   static readonly [entityKind] = 'PodTable';
+
+  /** Only the base class is matched by kind; its subclasses keep the normal check. */
+  static [Symbol.hasInstance](this: unknown, value: unknown): boolean {
+    return this === PodTable ? isSameKind(PodTable, value) : Function.prototype[Symbol.hasInstance].call(this, value);
+  }
   
   public config: {
     name: string;
